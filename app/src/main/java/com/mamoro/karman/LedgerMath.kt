@@ -74,8 +74,8 @@ object LedgerMath {
     }
     fun cashBase(s: Snapshot): Long = s.accounts.filter { it.included }
         .sumOf { accountBase(it, s.entries) }
-    /** Total wealth can include investments only once, as a separate portfolio valuation. */
-    fun totalBase(s:Snapshot):Long = Math.addExact(cashBase(s), if(s.settings.includeInvestments) portfolioValue(s) else 0L)
+    /** This wallet now tracks cash only. Archived investments never increase total balance. */
+    fun totalBase(s:Snapshot):Long = cashBase(s)
     fun monthSpent(s: Snapshot, month: YearMonth): Long = s.entries.asSequence()
         .filter { it.kind == Kind.EXPENSE && YearMonth.from(LocalDate.parse(it.day)) == month }
         .sumOf { it.baseMinor }
@@ -90,7 +90,6 @@ object LedgerMath {
     fun bondQuantity(s: Snapshot, bondId: Long): Long = s.lots.filter { it.bondId == bondId }.sumOf { it.quantity }
     fun bondInvested(s: Snapshot, bondId: Long): Long = s.lots.filter { it.bondId == bondId }.sumOf { it.costMinor }
     fun bondMarketValue(s: Snapshot, bond: Bond): Long = Math.multiplyExact(bondQuantity(s,bond.id), bond.quoteMinor)
-    fun portfolioValue(s: Snapshot): Long = s.bonds.sumOf { bondMarketValue(s,it) }
     fun availableBase(s: Snapshot, today: LocalDate = LocalDate.now()): Long {
         val goalReserve = s.goals.filter { it.reserve }.sumOf { it.savedMinor }
         val baseReserve = Math.addExact(goalReserve, s.settings.extraReserveMinor)

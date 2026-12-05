@@ -34,7 +34,7 @@ data class Settings(
     val eurPerBaseMicros: Long = 10000L, val usdPerBaseMicros: Long = 11000L,
     val bynPerBaseMicros: Long = 35000L, val extraReserveMinor: Long = 0,
     val sharedReserveMinor: Long = 0, val coveredPlansMinor: Long = 0,
-    val includeInvestments: Boolean = false, val seasonal: Boolean = false,
+    val seasonal: Boolean = false,
     val nextIncomeDate: String? = null,
     val themeMode: String = "DARK",
     val graphicsMode: String = "BALANCED",
