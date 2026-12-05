@@ -108,7 +108,7 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
             eurPerBaseMicros=num("eurPerBaseMicros",10000).coerceAtLeast(1),
             bynPerBaseMicros=num("bynPerBaseMicros",35000).coerceAtLeast(1),
             extraReserveMinor=num("extraReserveMinor"), sharedReserveMinor=num("sharedReserveMinor"),
-            coveredPlansMinor=num("coveredPlansMinor"),includeInvestments=bool("includeInvestments"), seasonal=bool("seasonal"),
+            coveredPlansMinor=num("coveredPlansMinor"), seasonal=bool("seasonal"),
             nextIncomeDate=prefs["nextIncomeDate"]?.takeIf {
                 runCatching { LocalDate.parse(it) }.isSuccess
             },
@@ -383,63 +383,9 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
     fun deleteTemplate(id:Long)=mutation { db ->
         require(db.delete("templates","id=?",arrayOf(id.toString()))==1) { "Шаблон не найден" }
     }
-    fun bond(name:String,accountId:Long,nominal:Long,quote:Long,couponBps:Int):Long=mutation { db ->
-        require(name.isNotBlank()&&nominal in 1..Money.MAX_MINOR&&quote in 0..Money.MAX_MINOR&&couponBps in 0..100000)
-        require(snapshot().accounts.first{it.id==accountId}.currency=="RUB")
-        db.insertOrThrow("bonds",null,values("name" to name,"nominal_minor" to nominal,"quote_minor" to quote,
-            "coupon_bps" to couponBps,"account_id" to accountId))
-    }
-    fun updateQuote(id:Long,newQuote:Long)=mutation { db ->
-        require(newQuote in 0..Money.MAX_MINOR)
-        require(Math.multiplyExact(LedgerMath.bondQuantity(snapshot(),id),newQuote)<=Money.MAX_MINOR)
-        require(db.update("bonds",values("quote_minor" to newQuote),"id=?",arrayOf(id.toString()))==1)
-    }
-    fun buyBond(bondId:Long,quantity:Long,priceEach:Long,fee:Long=0,date:LocalDate=LocalDate.now())=mutation { db ->
-        require(quantity in 1..100000000 && priceEach in 1..Money.MAX_MINOR && fee in 0..Money.MAX_MINOR)
-        val current=snapshot()
-        val b=current.bonds.first{it.id==bondId}
-        val newCount=Math.addExact(LedgerMath.bondQuantity(current,bondId),quantity)
-        require(Math.multiplyExact(newCount,b.nominalMinor) <= Money.MAX_MINOR)
-        require(Math.multiplyExact(newCount,b.quoteMinor) <= Money.MAX_MINOR)
-        val amount=Math.addExact(Math.multiplyExact(quantity,priceEach),fee)
-        require(amount in 1..Money.MAX_MINOR)
-        insertEntry(db,Kind.BUY,b.accountId,amount,amount,"Инвестиции","Покупка ${b.name}: $quantity шт.",date.toString())
-        db.insertOrThrow("lots",null,values("bond_id" to bondId,"quantity" to quantity,"cost_minor" to amount,"day" to date.toString()))
-    }
-    fun sellBond(bondId:Long,quantity:Long,priceEach:Long,fee:Long=0,date:LocalDate=LocalDate.now()):Long=mutation { db ->
-        require(quantity in 1..100000000 && priceEach in 1..Money.MAX_MINOR && fee>=0)
-        val s=snapshot();val bond=s.bonds.first{it.id==bondId};require(LedgerMath.bondQuantity(s,bondId)>=quantity)
-        val proceeds=Math.subtractExact(Math.multiplyExact(quantity,priceEach),fee);require(proceeds in 1..Money.MAX_MINOR)
-        var pending=quantity;var basis=0L
-        s.lots.filter{it.bondId==bondId}.forEach { lot ->
-            if(pending>0) {
-                val sold=minOf(pending,lot.quantity)
-                val consumed=Money.proportions(lot.costMinor,sold,lot.quantity)
-                basis=Math.addExact(basis,consumed)
-                if(sold==lot.quantity) db.delete("lots","id=?",arrayOf(lot.id.toString()))
-                else db.update("lots",values("quantity" to lot.quantity-sold,"cost_minor" to lot.costMinor-consumed),
-                    "id=?",arrayOf(lot.id.toString()))
-                pending-=sold
-            }
-        }
-        check(pending==0L)
-        insertEntry(db,Kind.SELL,bond.accountId,proceeds,proceeds,"Инвестиции","Продажа ${bond.name}: $quantity шт.; FIFO база ${basis}",date.toString())
-        proceeds-basis
-    }
-    fun coupon(bondId:Long,day:LocalDate,amount:Long):Long=mutation { db ->
-        require(amount in 1..Money.MAX_MINOR);require(snapshot().bonds.any{it.id==bondId})
-        db.insertOrThrow("coupons",null,values("bond_id" to bondId,"day" to day.toString(),
-            "amount_minor" to amount,"posted" to false))
-    }
-    fun postCoupon(id:Long,today:LocalDate=LocalDate.now())=mutation { db ->
-        val s=snapshot();val c=s.coupons.first{it.id==id};require(!c.posted&& !LocalDate.parse(c.day).isAfter(today))
-        val b=s.bonds.first{it.id==c.bondId}
-        insertEntry(db,Kind.COUPON,b.accountId,c.amountMinor,c.amountMinor,"Купоны",b.name,c.day,source="coupon:$id")
-        db.update("coupons",values("posted" to true),"id=?",arrayOf(id.toString()))
-    }
     fun setPreference(key:String,value:String)=mutation { db ->
         require(key in setOf("displayCurrency","usdPerBaseMicros","eurPerBaseMicros","bynPerBaseMicros",
-            "extraReserveMinor","sharedReserveMinor","coveredPlansMinor","includeInvestments","seasonal","nextIncomeDate","themeMode","graphicsMode", "bankImportEnabled", "bankImportAccountId"))
+            "extraReserveMinor","sharedReserveMinor","coveredPlansMinor","seasonal","nextIncomeDate","themeMode","graphicsMode", "bankImportEnabled", "bankImportAccountId"))
         require(value.length<=50)
         if (key=="nextIncomeDate") LocalDate.parse(value)
         if (key=="bankImportEnabled") require(value == "0" || value == "1")
@@ -501,6 +447,20 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
         s.bonds.forEach{LedgerMath.bondMarketValue(s,it)}
     }
     private val backupTables=listOf("accounts","entries","goals","plans","budgets","templates","bonds","lots","coupons","preferences","categories","tags","entry_tags")
+    /** Irreversible user-requested reset, performed in one SQLite transaction.
+     * Retain the schema (including archive-only legacy tables) for backup compatibility.
+     * Remove preferences so bank notification importing is disabled immediately.
+     */
+    fun resetWallet(): Unit = mutation { db ->
+        backupTables.asReversed().forEach { db.delete(it,null,null) }
+        seedCategoryCatalog(db)
+        db.insertOrThrow("accounts",null,values(
+            "name" to "Наличные", "currency" to "RUB",
+            "opening_minor" to 0L, "opening_base_minor" to 0L,
+            "rate_micros" to 1000000L, "included" to 1
+        ))
+        Unit
+    }
     fun exportJson():String {
         val result=JSONObject().put("format","karman-v1").put("schema",1)
         val db=readableDatabase

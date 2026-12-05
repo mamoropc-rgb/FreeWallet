@@ -27,7 +27,13 @@ class BankNotificationListener : NotificationListenerService() {
             extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.let { addAll(it.lines()) }
             extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.let { addAll(it.lines()) }
         }.filter { it.isNotBlank() }.distinct()
-        val purchases = BankPushParser.parse(lines)
+        // Titles sometimes contain the merchant (rather than the words "Т-Банк").
+        // Trust the Android source package, not a notification label or drawable icon.
+        val titles = listOfNotNull(
+            extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+            extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
+        ).distinct()
+        val purchases = BankPushParser.parseNotification(titles, lines)
         if (purchases.isEmpty()) return
         // Do not read notification history or notification content from any other package.
         val happenedAt = sbn.notification.`when`.takeIf { it > 0 } ?: sbn.postTime

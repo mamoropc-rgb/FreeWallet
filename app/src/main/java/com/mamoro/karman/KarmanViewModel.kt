@@ -63,15 +63,12 @@ class KarmanViewModel(app: Application): AndroidViewModel(app) {
     fun addTemplate(name:String,kind:String,cat:String,accountId:Long,amount:Long)=
         execute{database.template(name,kind,cat,accountId,amount)}
     fun deleteTemplate(id:Long)=execute{database.deleteTemplate(id)}
-    fun addBond(name:String,accountId:Long,nominal:Long,quote:Long,yield:Int)=
-        execute{database.bond(name,accountId,nominal,quote,yield)}
-    fun buyBond(id:Long,qty:Long,price:Long,fee:Long)=execute{database.buyBond(id,qty,price,fee)}
-    fun sellBond(id:Long,qty:Long,price:Long,fee:Long)=execute{database.sellBond(id,qty,price,fee)}
-    fun quote(id:Long,quote:Long)=execute{database.updateQuote(id,quote)}
-    fun addCoupon(bondId:Long,date:LocalDate,amount:Long)=execute{database.coupon(bondId,date,amount)}
-    fun postCoupon(id:Long)=execute{database.postCoupon(id)}
     fun pref(key:String,value:String)=execute{database.setPreference(key,value)}
     suspend fun export():String=withContext(Dispatchers.IO){database.exportJson()}
+    suspend fun exportCsv():String=withContext(Dispatchers.IO){
+        CsvHistoryExport.render(database.snapshot())
+    }
+    fun resetWallet()=execute { database.resetWallet() }
     fun import(content:String)=execute{database.importJson(content)}
     override fun onCleared() { database.close();super.onCleared() }
 }

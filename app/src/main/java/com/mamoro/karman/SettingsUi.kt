@@ -43,6 +43,8 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
     var feedback by remember {mutableStateOf("")}
     var importCandidate by remember {mutableStateOf<String?>(null)}
     var deleteTemplateCandidate by remember {mutableStateOf<Template?>(null)}
+    var resetStage by remember {mutableIntStateOf(0)}
+    var resetPhrase by remember {mutableStateOf("")}
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     val exportLauncher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri:Uri? ->
@@ -53,6 +55,18 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
                     ?:error("Не удалось создать файл")}
                 feedback="Копия сохранена. Не публикуйте её: файл не зашифрован."
             }catch(e:Exception){feedback=e.message?:"Ошибка экспорта"}
+        }
+    }
+    val csvLauncher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri:Uri? ->
+        if(uri!=null) scope.launch {
+            try {
+                val csv=vm.exportCsv()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(csv) }
+                        ?: error("Не удалось записать CSV")
+                }
+                feedback="История сохранена в CSV. Не публикуйте файл: он содержит финансовые операции."
+            } catch(e:Exception) { feedback=e.message?:"Ошибка сохранения CSV" }
         }
     }
     val importLauncher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri:Uri? ->
@@ -133,18 +147,7 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
                 }
             }
         }
-        item {
-            KCard {
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Инвестиции в общем балансе",fontWeight=FontWeight.Medium)
-                        Text("Добавлять рыночную оценку портфеля один раз; доступные деньги считать отдельно.",
-                            color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-                    }
-                    Switch(checked=s.settings.includeInvestments,onCheckedChange={vm.pref("includeInvestments",if(it)"1" else "0")})
-                }
-            }
-        }
+
         item {
             KCard {
                 Text("Расчёт доступного остатка",fontWeight=FontWeight.SemiBold)
@@ -196,7 +199,30 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
         }
         item {
             KCard {
-                Text("Карман · версия 1.0.4 · Premium Glass",fontWeight=FontWeight.SemiBold)
+                Text("Экспорт истории в CSV",fontWeight=FontWeight.SemiBold)
+                Text("Операции с датами, счетами, категориями, тегами, валютами и суммами. Подходит для Excel и таблиц.",
+                    color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick={
+                    csvLauncher.launch("Karman-history-${java.time.LocalDate.now()}.csv")
+                }) {Text("Сохранить историю CSV")}
+            }
+        }
+        item {
+            KCard {
+                Text("Сброс кошелька",fontWeight=FontWeight.SemiBold,
+                    color=MaterialTheme.colorScheme.error)
+                Text("Безвозвратно удалить все счета, операции, категории, теги, планы и настройки. " +
+                    "Импорт уведомлений отключится. Останется только пустой счёт «Наличные».",
+                    color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick={resetStage=1;resetPhrase=""}) {Text("Сбросить все данные")}
+                Text("Перед сбросом сохраните резервную копию JSON. CSV — только для просмотра, а не восстановления.",
+                    style=MaterialTheme.typography.labelSmall,
+                    color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        item {
+            KCard {
+                Text("Карман · версия 1.1.0 · Premium Glass",fontWeight=FontWeight.SemiBold)
                 Text("Android 8.0+ · данные хранятся на устройстве · без рекламы и аналитических SDK",
                     color=MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Тёмная и светлая темы. Три режима графики.",
@@ -204,6 +230,31 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
             }
         }
     }
+    if(resetStage==1) AlertDialog(
+        onDismissRequest={resetStage=0},
+        title={Text("Полностью очистить кошелёк?")},
+        text={Text("Будут удалены ВСЕ записи, счета и настройки, включая архивные записи старых версий. " +
+            "Восстановление возможно только из заранее сохранённого JSON. Продолжить?")},
+        confirmButton={TextButton(onClick={resetPhrase="";resetStage=2}) {
+            Text("Продолжить",color=MaterialTheme.colorScheme.error)
+        }},
+        dismissButton={TextButton(onClick={resetStage=0}) {Text("Отмена")}}
+    )
+    if(resetStage==2) AlertDialog(
+        onDismissRequest={resetStage=0;resetPhrase=""},
+        title={Text("Подтверждение сброса")},
+        text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            Text("Введите СБРОС, чтобы окончательно удалить все данные кошелька.")
+            OutlinedTextField(value=resetPhrase,onValueChange={resetPhrase=it.take(20)},
+                label={Text("Введите СБРОС")},singleLine=true)
+        }},
+        confirmButton={TextButton(enabled=resetPhrase.trim()=="СБРОС",onClick={
+            vm.resetWallet()
+            resetStage=0
+            resetPhrase=""
+        }) {Text("Удалить всё",color=MaterialTheme.colorScheme.error)}},
+        dismissButton={TextButton(onClick={resetStage=0;resetPhrase=""}) {Text("Отмена")}}
+    )
     if(deleteTemplateCandidate!=null) AlertDialog(
         onDismissRequest={deleteTemplateCandidate=null},
         title={Text("Удалить шаблон?")},
@@ -215,7 +266,7 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
         dismissButton={TextButton(onClick={deleteTemplateCandidate=null}) {Text("Отмена")}})
     if(importCandidate!=null) AlertDialog(onDismissRequest={importCandidate=null},
         title={Text("Восстановить резервную копию?")},
-        text={Text("Текущие счета, операции, планы и инвестиции будут заменены. Перед продолжением рекомендуется экспортировать копию текущих данных.")},
+        text={Text("Текущие счета, операции, категории, теги и планы будут заменены. Перед продолжением рекомендуется экспортировать копию текущих данных.")},
         confirmButton={TextButton(onClick={vm.import(importCandidate.orEmpty());importCandidate=null}) {Text("Заменить данные")}},
         dismissButton={TextButton(onClick={importCandidate=null}){Text("Отмена")}})
     if(dialog.isNotBlank()) ActionDialog(title=when(dialog) {
