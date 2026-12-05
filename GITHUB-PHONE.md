@@ -1,6 +1,6 @@
 # Доставка Android APK без компьютера
 
-Рекомендуемый путь: загрузите `Karman-1.0.2-PremiumGlass-source.zip` в ChatGPT Work (виртуальный браузер), откройте репозиторий `Mamoro2142/CarmanBridg` и передайте инструкции `WORK-DEPLOY.md`.
+Рекомендуемый путь: загрузите `FreeWallet-1.1.0-full-project.zip` в ChatGPT Work (виртуальный браузер), откройте репозиторий `mamoropc-rgb/FreeWallet` и передайте инструкции `WORK-DEPLOY.md`.
 
 Полный исходный код должен быть сохранён обычными файлами, а не одной нераспакованной ZIP-заглушкой. Workflow `.github/workflows/android.yml` собирает APK из файлов в репозитории и не применяет патчи к исходникам во время CI.
 
