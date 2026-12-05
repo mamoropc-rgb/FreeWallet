@@ -29,12 +29,12 @@ class LedgerMathTest {
         assertEquals(470000L,LedgerMath.bondInvested(s,1))
         assertEquals(600000L,LedgerMath.bondMarketValue(s,bond))
     }
-    @Test fun investmentCanBeIncludedOnlyOnceInTotal() {
+    @Test fun archivedBondActivityAffectsCashButPortfolioIsNeverIncludedInTotal() {
         val bond=Bond(1,"Бумага",100000,100000,800,1)
         val buy=Entry(1,"2026-11-10",Kind.BUY,1,95000,95000,"Инвестиции")
         val s=Snapshot(accounts=listOf(rub),entries=listOf(buy),bonds=listOf(bond),
-            lots=listOf(Lot(1,1,1,95000,"2026-11-10")),settings=Settings(includeInvestments=true))
-        assertEquals(2005000L,LedgerMath.totalBase(s))
+            lots=listOf(Lot(1,1,1,95000,"2026-11-10")))
+        assertEquals(1905000L,LedgerMath.totalBase(s))
         assertEquals(1905000L,LedgerMath.cashBase(s))
     }
     @Test fun fifoCostPreservesLastRemainder() {

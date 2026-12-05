@@ -24,13 +24,12 @@ class LedgerDbTest {
         db.entry(Kind.INCOME,a.id,100000,"Зарплата")
         assertEquals(100000L,LedgerMath.cashBase(db.snapshot()))
     }
-    @Test fun duplicateCouponCannotBePostedTwice() {
-        val id=db.snapshot().accounts.first().id
-        val bond=db.bond("Облигация",id,100000,96000,1000)
-        val coupon=db.coupon(bond,LocalDate.parse("2026-01-01"),2000)
-        db.postCoupon(coupon,LocalDate.parse("2026-01-01"))
-        assertEquals(2000L,LedgerMath.cashBase(db.snapshot()))
-        assertThrows(IllegalArgumentException::class.java) {db.postCoupon(coupon,LocalDate.parse("2026-01-01"))}
+    @Test fun archivedInvestmentEntriesRemainInCashLedgerAfterUpdate() {
+        val acc=db.snapshot().accounts.first().id
+        db.writableDatabase.execSQL("""INSERT INTO entries(day,kind,from_account,amount_minor,base_minor,category,note)
+            VALUES('2026-01-01','BOND_BUY',$acc,95000,95000,'Инвестиции','Архив')""")
+        assertEquals(-95000L,LedgerMath.totalBase(db.snapshot()))
+        assertEquals(-95000L,LedgerMath.cashBase(db.snapshot()))
     }
     @Test fun automaticScheduledPaymentPostsExactlyOnce() {
         val acc=db.snapshot().accounts.first().id
@@ -76,16 +75,43 @@ class LedgerDbTest {
         assertEquals(1,db.snapshot().entries.size)
         assertEquals(-2500L,LedgerMath.cashBase(db.snapshot()))
     }
-    @Test fun creatingBondDoesNotCorruptAccountAndReopeningDataWorks() {
-        val account=db.snapshot().accounts.first().id
-        val bondId=db.bond("Без покупок",account,100_000L,95_000L,1000)
-        val state=db.snapshot()
-        assertEquals(account,bondId) // independent tables may share the same numeric ID
-        assertNotEquals(AccountRowKeys.account(account),AccountRowKeys.bond(bondId))
-        assertEquals(0L,LedgerMath.bondQuantity(state,bondId))
-        db.close()
-        db=LedgerDb(ApplicationProvider.getApplicationContext())
+    @Test fun legacyInvestmentRecordsArePreservedInBackupButResetDeletesThem() {
+        val a=db.snapshot().accounts.first().id
+        db.writableDatabase.execSQL("""INSERT INTO bonds(name,nominal_minor,quote_minor,coupon_bps,account_id)
+            VALUES('Архив',100000,100000,800,$a)""")
         assertEquals(1,db.snapshot().bonds.size)
+        assertTrue(db.exportJson().contains("Архив"))
+        db.resetWallet()
+        assertTrue(db.snapshot().bonds.isEmpty())
+    }
+    @Test fun fullResetLeavesEmptyWalletAndDisablesNotificationImport() {
+        val originalId=db.snapshot().accounts.first().id
+        val secondId=db.account("Т-Банк", "RUB", 250_00L,"Т-Банк","2017")
+        db.entry(Kind.EXPENSE,secondId,510_00L,"Продукты")
+        db.setPreference("bankImportAccountId",secondId.toString())
+        db.setPreference("bankImportEnabled","1")
+        db.setPreference("themeMode","LIGHT")
+        db.saveCategory(null,"Новая категория",Kind.EXPENSE,"#123456","other")
+        db.saveTag(null,"Важное","#123456")
+        db.plan("Счёт",1000,originalId,LocalDate.parse("2026-12-10"),"ONCE",false,true)
+        db.resetWallet()
+        val state=db.snapshot()
+        assertEquals(1,state.accounts.size)
+        assertEquals("Наличные",state.accounts.single().name)
+        assertEquals(0L,LedgerMath.totalBase(state))
+        assertTrue(state.entries.isEmpty())
+        assertTrue(state.plans.isEmpty())
+        assertTrue(state.tags.isEmpty())
+        assertFalse(state.categories.any{it.name=="Новая категория"})
+        assertTrue(state.categories.any{it.name=="Продукты"})
+        assertEquals("DARK",state.settings.themeMode)
+        assertFalse(state.settings.bankImportEnabled)
+        assertEquals(0L,state.settings.bankImportAccountId)
+        assertEquals(0,db.importBankPurchases(BankPushParser.T_BANK_PACKAGE,
+            listOf(BankPurchase("Магнит",500_00L)),System.currentTimeMillis()))
+        val json=db.exportJson()
+        assertFalse(json.contains("Важное"))
+        assertFalse(json.contains("Новая категория"))
         assertEquals(1,db.snapshot().accounts.size)
     }
     @Test fun accountEditAndSafeDelete() {
@@ -187,14 +213,15 @@ class LedgerDbTest {
         assertEquals(2,s.entries.size)
         assertTrue(s.entries.all{it.kind==Kind.EXPENSE})
     }
-    @Test fun bondSaleUsesFifoAndCreditsWallet() {
-        val a=db.snapshot().accounts.first().id
-        val b=db.bond("Бонд",a,100000,100000,800)
-        db.buyBond(b,1,95000)
-        db.buyBond(b,5,75000)
-        assertEquals(-470000L,LedgerMath.cashBase(db.snapshot()))
-        val gain=db.sellBond(b,1,110000)
-        assertEquals(15000L,gain)
-        assertEquals(375000L,LedgerMath.bondInvested(db.snapshot(),b))
+    @Test fun resetDoesNotStopNormalOperations() {
+        db.resetWallet()
+        val account=db.snapshot().accounts.single().id
+        db.entry(Kind.INCOME,account,15000L,"Зарплата")
+        assertEquals(15000L,LedgerMath.totalBase(db.snapshot()))
+        val json=db.exportJson()
+        db.resetWallet()
+        db.importJson(json)
+        assertEquals(15000L,LedgerMath.totalBase(db.snapshot()))
     }
+
 }

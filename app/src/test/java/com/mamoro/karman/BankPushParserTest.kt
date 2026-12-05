@@ -4,6 +4,44 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BankPushParserTest {
+    @Test fun detectsMerchantFromTBankNotificationTitle() {
+        val purchases = BankPushParser.parseNotification(
+            titles = listOf("Пятёрочка"),
+            lines = listOf("Покупка на 610,96 ₽, кешбэк 6 ₽, счёт карты *2017")
+        )
+        assertEquals(listOf(BankPurchase("Пятёрочка", 61096L, "2017")), purchases)
+    }
+
+    @Test fun usesMerchantTitleEvenIfAnotherTitleMentionsBank() {
+        val purchases = BankPushParser.parseNotification(
+            titles = listOf("Т-Банк", "Магнит"),
+            lines = listOf("Покупка на 500 ₽, кешбэк 5 ₽, карта *8002")
+        )
+        assertEquals(listOf(BankPurchase("Магнит", 50000L, "8002")), purchases)
+    }
+
+    @Test fun ignoresAmountWithoutMerchantAndDoesNotCountCashback() {
+        assertTrue(BankPushParser.parseNotification(
+            titles = listOf("Т-Банк"), lines = listOf("Покупка на 500 ₽, кешбэк 5 ₽")
+        ).isEmpty())
+        assertTrue(BankPushParser.parseNotification(
+            titles = listOf("Магнит"), lines = listOf("Кешбэк 5 ₽")
+        ).isEmpty())
+    }
+
+    @Test fun merchantInBodyTakesPriorityOverNotificationTitle() {
+        val purchases = BankPushParser.parseNotification(
+            titles = listOf("Магнит"),
+            lines = listOf(
+                "Пятёрочка Покупка на 610,96 ₽, кешбэк 6 ₽",
+                "Фастфуд Покупка на 500 ₽, кешбэк 5 ₽",
+                "Пятёрочка Покупка на 610,96 ₽, кешбэк 6 ₽"
+            )
+        )
+        assertEquals(listOf("Пятёрочка", "Фастфуд"), purchases.map { it.merchant })
+        assertEquals(listOf(61096L, 50000L), purchases.map { it.amountMinor })
+    }
+
     @Test fun parsesTwoPurchasesAndExcludesOtherAmounts() {
         val purchases = BankPushParser.parse(listOf(
             "Пятёрочка Покупка на 610,96 ₽, кешбэк 6 ₽, счёт карты *2017",
