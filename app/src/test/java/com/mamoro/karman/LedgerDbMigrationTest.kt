@@ -32,7 +32,7 @@ class LedgerDbMigrationTest {
         val helper=LedgerDb(context)
         try {
             val db=helper.writableDatabase
-            assertEquals(3,db.version)
+            assertEquals(4,db.version)
             db.rawQuery("PRAGMA table_info(accounts)",null).use { cursor ->
                 val names=mutableSetOf<String>()
                 while(cursor.moveToNext()) names.add(cursor.getString(1))
