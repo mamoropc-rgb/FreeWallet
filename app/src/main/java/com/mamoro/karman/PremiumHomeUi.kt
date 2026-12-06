@@ -7,7 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -21,6 +23,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.animation.core.*
@@ -28,11 +34,46 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Velocity
 import java.time.YearMonth
 
 private val Violet = Color(0xFF8C4DFF)
 private val SoftViolet = Color(0xFFA46BFF)
 private val Mint = Color(0xFF48DBAB)
+
+/** Keep horizontal overscroll and fling inside the currency strip, away from the tab pager. */
+internal object CurrencyRowScrollBoundary : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+        Offset(available.x, 0f)
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) =
+        Velocity(available.x, 0f)
+}
+
+@Composable
+internal fun BalanceCurrencySelector(
+    s: Snapshot,
+    base: Long,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    state: LazyListState = rememberLazyListState()
+) {
+    LazyRow(state = state,
+        modifier = modifier.nestedScroll(CurrencyRowScrollBoundary).testTag("balance-currencies"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(listOf("RUB" to "₽", "USD" to "$", "EUR" to "€", "BYN" to "Br"), key = { it.first }) { (code, sign) ->
+            val selected = s.settings.displayCurrency == code
+            val amount = Money.fromBase(base, LedgerMath.rateForDisplay(s.settings, code))
+            Surface(onClick = { onSelect(code) }, shape = RoundedCornerShape(12.dp),
+                color = if (selected) Violet.copy(alpha = .33f)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .65f)) {
+                Text("$sign ${Money.text(amount, code).substringBeforeLast(' ')}",
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    fontSize = 11.sp, maxLines = 1)
+            }
+        }
+    }
+}
 
 /** Static app backdrop; static drawing keeps tab switching cheap on AMOLED displays. */
 @Composable
@@ -245,19 +286,7 @@ private fun PremiumBalance(s:Snapshot,vm:KarmanViewModel) {
                     color=MaterialTheme.colorScheme.onSurface,
                     overflow=TextOverflow.Ellipsis)
                 Spacer(Modifier.height(10.dp))
-                LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    items(listOf("RUB" to "₽","USD" to "$","EUR" to "€","BYN" to "Br")) { (code, sign) ->
-                        val selected=s.settings.displayCurrency==code
-                        val amount = Money.fromBase(base,
-                            LedgerMath.rateForDisplay(s.settings, code))
-                        Surface(onClick={vm.pref("displayCurrency",code)},shape=RoundedCornerShape(12.dp),
-                            color=if(selected)Violet.copy(alpha=.33f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.65f)) {
-                            Text("$sign ${Money.text(amount, code).substringBeforeLast(' ')}",
-                                modifier=Modifier.padding(horizontal=9.dp,vertical=5.dp),
-                                fontSize=11.sp,maxLines=1)
-                        }
-                    }
-                }
+                BalanceCurrencySelector(s, base, onSelect = { vm.pref("displayCurrency", it) })
             }
             BalanceCardsDecoration()
         }

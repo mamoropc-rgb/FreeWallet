@@ -25,7 +25,7 @@ private fun Cursor.flag(k: String): Boolean = lng(k) == 1L
 private fun Cursor.nullLong(k: String): Long? = getColumnIndexOrThrow(k).let { i -> if(isNull(i)) null else getLong(i) }
 
 /** Brand-new schema: no old app database or package is accessed. */
-class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v1.db", null, 3) {
+class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v1.db", null, 4) {
     override fun onConfigure(db: SQLiteDatabase) { super.onConfigure(db); db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, currency TEXT NOT NULL,
@@ -54,6 +54,7 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
             UNIQUE(bond_id, day))""")
         db.execSQL("CREATE TABLE preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         createCategoryTagTables(db)
+        createTemplateTagTable(db)
         seedCategoryCatalog(db)
         db.insertOrThrow("accounts",null,values("name" to "Наличные", "currency" to "RUB",
             "opening_minor" to 0L, "opening_base_minor" to 0L, "rate_micros" to 1000000L, "included" to 1))
@@ -82,8 +83,15 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
                 "color_hex" to "#A773FF","icon_key" to icon),SQLiteDatabase.CONFLICT_IGNORE)
         }
     }
+    private fun createTemplateTagTable(db:SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE template_tags(
+            template_id INTEGER NOT NULL REFERENCES templates(id) ON DELETE CASCADE,
+            tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            PRIMARY KEY(template_id,tag_id))""")
+        db.execSQL("CREATE INDEX idx_template_tags_tag ON template_tags(tag_id)")
+    }
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
-        require(old in 1..2 && new==3) { "Missing migration from $old to $new" }
+        require(old in 1..3 && new==4) { "Missing migration from $old to $new" }
         if (old<2) {
             db.execSQL("ALTER TABLE accounts ADD COLUMN bank_group TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE accounts ADD COLUMN card_last4 TEXT NOT NULL DEFAULT ''")
@@ -92,6 +100,7 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
             createCategoryTagTables(db)
             seedCategoryCatalog(db)
         }
+        if (old<4) createTemplateTagTable(db)
     }
     fun snapshot(): Snapshot {
         val db = readableDatabase
@@ -121,6 +130,9 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
             FROM entry_tags et JOIN tags t ON t.id=et.tag_id ORDER BY et.entry_id,t.name""") {
             it.lng("eid") to it.str("tag_name")
         }.groupBy({it.first},{it.second})
+        val templateTags = read("SELECT template_id,tag_id FROM template_tags ORDER BY template_id,tag_id") {
+            it.lng("template_id") to it.lng("tag_id")
+        }.groupBy({it.first},{it.second})
         return Snapshot(
             accounts=read("SELECT * FROM accounts ORDER BY id") { Account(it.lng("id"),it.str("name"),it.str("currency"),
                 it.lng("opening_minor"),it.lng("opening_base_minor"),it.lng("rate_micros"),it.flag("included"),
@@ -135,7 +147,7 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
                 it.lng("account_id"),it.str("due"),it.str("frequency"),it.flag("auto"),it.flag("reserve"),it.lng("anchor_day").toInt()) },
             budgets=read("SELECT * FROM budgets ORDER BY category") { Budget(it.lng("id"),it.str("category"),it.lng("limit_minor")) },
             templates=read("SELECT * FROM templates ORDER BY id DESC") { Template(it.lng("id"),it.str("title"),it.str("kind"),
-                it.str("category"),it.lng("account_id"),it.lng("amount_minor")) },
+                it.str("category"),it.lng("account_id"),it.lng("amount_minor"),templateTags[it.lng("id")].orEmpty()) },
             bonds=read("SELECT * FROM bonds ORDER BY id DESC") { Bond(it.lng("id"),it.str("name"),it.lng("nominal_minor"),
                 it.lng("quote_minor"),it.lng("coupon_bps").toInt(),it.lng("account_id")) },
             lots=read("SELECT * FROM lots ORDER BY day,id") { Lot(it.lng("id"),it.lng("bond_id"),it.lng("quantity"),it.lng("cost_minor"),it.str("day")) },
@@ -262,9 +274,22 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
     }
     fun setEntryTags(entryId:Long,ids:List<Long>)=mutation { db -> assignTags(db,entryId,ids) }
 
+    private fun assignTemplateTags(db:SQLiteDatabase,templateId:Long,ids:List<Long>) {
+        val unique=CategoryTagRules.tagIds(ids)
+        require(db.rawQuery("SELECT 1 FROM templates WHERE id=?",arrayOf(templateId.toString()))
+            .use {it.moveToFirst()}) {"Шаблон не найден"}
+        val available=mutableSetOf<Long>()
+        db.rawQuery("SELECT id FROM tags",null).use {c->while(c.moveToNext()) available.add(c.getLong(0))}
+        require(unique.all {it in available}) {"Некоторые теги не найдены"}
+        db.delete("template_tags","template_id=?",arrayOf(templateId.toString()))
+        unique.forEach {tagId->db.insertOrThrow("template_tags",null,
+            values("template_id" to templateId,"tag_id" to tagId))}
+    }
+    fun setTemplateTags(templateId:Long,ids:List<Long>)=mutation {db->assignTemplateTags(db,templateId,ids)}
+
     fun entry(kind:String,accountId:Long,amount:Long,category:String,note:String="",
         date:LocalDate=LocalDate.now(),toId:Long?=null,toAmount:Long?=null,
-        tagIds:List<Long> = emptyList()):Long=mutation { db ->
+        tagIds:List<Long> = emptyList(),templateId:Long?=null):Long=mutation { db ->
         require(kind in listOf(Kind.INCOME,Kind.EXPENSE,Kind.TRANSFER))
         val current=snapshot()
         val accounts=current.accounts
@@ -279,6 +304,11 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
             insertEntry(db,kind,accountId,amount,base,"Перевод",note,date.toString(),toId,credit)
         } else insertEntry(db,kind,accountId,amount,base,category,note,date.toString())
         if(tagIds.isNotEmpty()) assignTags(db,entryId,tagIds)
+        // Remember the chosen tags for the next use in the same transaction as this entry.
+        if(templateId!=null) {
+            require(kind!=Kind.TRANSFER) {"Шаблон поддерживает доходы и расходы"}
+            assignTemplateTags(db,templateId,tagIds)
+        }
         entryId
     }
     /** Import parsed purchases only after explicit opt-in and RUB account selection.
@@ -375,10 +405,13 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
         require(category.isNotBlank() && category.length<=80 && limitMinor in 1..Money.MAX_MINOR)
         db.insertWithOnConflict("budgets",null,values("category" to category,"limit_minor" to limitMinor),SQLiteDatabase.CONFLICT_REPLACE)
     }
-    fun template(title:String,kind:String,category:String,accountId:Long,amount:Long)=mutation { db ->
+    fun template(title:String,kind:String,category:String,accountId:Long,amount:Long,
+        tagIds:List<Long> = emptyList()):Long=mutation { db ->
         require(title.isNotBlank()&&kind in listOf(Kind.EXPENSE,Kind.INCOME)&&amount in 0..Money.MAX_MINOR)
-        db.insertOrThrow("templates",null,values("title" to title,"kind" to kind,"category" to category,
+        val id=db.insertOrThrow("templates",null,values("title" to title,"kind" to kind,"category" to category,
             "account_id" to accountId,"amount_minor" to amount))
+        assignTemplateTags(db,id,tagIds)
+        id
     }
     fun deleteTemplate(id:Long)=mutation { db ->
         require(db.delete("templates","id=?",arrayOf(id.toString()))==1) { "Шаблон не найден" }
@@ -437,7 +470,8 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
         require(s.coupons.all{it.bondId in bondIds && it.amountMinor in 1..Money.MAX_MINOR &&
             runCatching{LocalDate.parse(it.day)}.isSuccess})
         require(s.templates.all{it.accountId in accIds&&it.kind in listOf(Kind.EXPENSE,Kind.INCOME)&&
-            it.amountMinor in 0..Money.MAX_MINOR})
+            it.amountMinor in 0..Money.MAX_MINOR && it.tagIds.size<=12 &&
+            it.tagIds.all {tagId->s.tags.any {tag->tag.id==tagId}}})
         require(s.categories.all { it.name.isNotBlank() && it.kind in listOf(Kind.EXPENSE,Kind.INCOME) &&
             runCatching { CategoryTagRules.color(it.colorHex) }.isSuccess &&
                 runCatching { CategoryTagRules.icon(it.iconKey) }.isSuccess })
@@ -446,7 +480,7 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
         s.accounts.forEach{LedgerMath.accountBase(it,s.entries);LedgerMath.accountLocal(it,s.entries)}
         s.bonds.forEach{LedgerMath.bondMarketValue(s,it)}
     }
-    private val backupTables=listOf("accounts","entries","goals","plans","budgets","templates","bonds","lots","coupons","preferences","categories","tags","entry_tags")
+    private val backupTables=listOf("accounts","entries","goals","plans","budgets","templates","bonds","lots","coupons","preferences","categories","tags","entry_tags","template_tags")
     /** Irreversible user-requested reset, performed in one SQLite transaction.
      * Retain the schema (including archive-only legacy tables) for backup compatibility.
      * Remove preferences so bank notification importing is disabled immediately.
@@ -500,9 +534,10 @@ class LedgerDb(ctx: Context): SQLiteOpenHelper(ctx.applicationContext, "karman_v
             "preferences" to setOf("key","value"),
             "categories" to setOf("id","name","kind","color_hex","icon_key"),
             "tags" to setOf("id","name","color_hex"),
-            "entry_tags" to setOf("entry_id","tag_id")
+            "entry_tags" to setOf("entry_id","tag_id"),
+            "template_tags" to setOf("template_id","tag_id")
         )
-        val optionalTables=setOf("categories","tags","entry_tags")
+        val optionalTables=setOf("categories","tags","entry_tags","template_tags")
         backupTables.forEach { name ->
             require((root.has(name) || name in optionalTables) &&
                 (!root.has(name) || root.getJSONArray(name).length()<=100000))

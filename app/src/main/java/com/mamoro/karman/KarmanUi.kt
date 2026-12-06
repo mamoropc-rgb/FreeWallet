@@ -157,7 +157,8 @@ fun KarmanApp(vm:KarmanViewModel=viewModel()) {
             beyondViewportPageCount=0) {page ->
             when(page) {
                 0->HomeTab(s,vm,currentDay,onQuick={ template->
-                    if(template.amountMinor>0) vm.income(template.kind,template.accountId,template.amountMinor,template.category,"")
+                    if(template.amountMinor>0) vm.income(template.kind,template.accountId,template.amountMinor,template.category,"",
+                        tagIds=template.tagIds)
                     else {quick=template;showQuick=true}
                 },onNavigate={pager.requestScrollToPage(it)},onNewOperation={kind ->
                     quick=null;quickKind=kind;showQuick=true
@@ -471,19 +472,7 @@ fun HistoryTab(s:Snapshot,vm:KarmanViewModel,today:LocalDate,
 private val expenses=listOf("Продукты","Транспорт","Дом","Здоровье","Кафе","Покупки","Связь","Платежи","Другое")
 private val incomes=listOf("Зарплата","Подработка","Подарки","Возврат","Другое")
 
-private fun typing(text:String):String {
-    val cleaned=text.filter {it.isDigit()||it==','||it=='.'}.replace(',','.')
-    val pos=cleaned.indexOf('.')
-    val whole=(if(pos>=0)cleaned.substring(0,pos) else cleaned).trimStart('0').ifEmpty {"0"}.take(13)
-    val formatted=whole.reversed().chunked(3).joinToString(" ").reversed()
-    return if(pos>=0) formatted+"."+cleaned.substring(pos+1).filter{it.isDigit()}.take(2) else formatted
-}
 private fun moneyRaw(value:Long):String = if(value==0L) "" else java.math.BigDecimal.valueOf(value,2).toPlainString()
-@Composable
-fun AmountInput(label:String,value:String,onValue:(String)->Unit,modifier:Modifier=Modifier) {
-    OutlinedTextField(value=value,onValueChange={onValue(typing(it))},label={Text(label)},
-        singleLine=true,modifier=modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
-}
 @Composable
 fun SimpleText(label:String,value:String,onValue:(String)->Unit,modifier:Modifier=Modifier) {
     OutlinedTextField(value=value,onValueChange=onValue,label={Text(label)},singleLine=true,modifier=modifier.fillMaxWidth())
@@ -517,7 +506,7 @@ fun QuickEntrySheet(s:Snapshot,vm:KarmanViewModel,template:Template?,
         mutableStateOf(template?.category?:recentForKind?.category?:if(initialKind==Kind.INCOME)"Зарплата" else "Продукты")
     }
     var note by remember {mutableStateOf("")}
-    val selectedTagIds=remember(template?.id) {mutableStateListOf<Long>()}
+    val selectedTagIds=remember(template?.id) {mutableStateListOf<Long>().apply {addAll(template?.tagIds.orEmpty())}}
     var creatingCategory by remember {mutableStateOf(false)}
     var creatingTag by remember {mutableStateOf(false)}
     var selectedDay by remember {mutableStateOf(LocalDate.now().toString())}
@@ -618,9 +607,9 @@ fun QuickEntrySheet(s:Snapshot,vm:KarmanViewModel,template:Template?,
                         vm.transfer(accountId,toAccount,sum,toAmount.takeIf{it.isNotBlank()}?.let(Money::parse),date)
                     } else {
                         require(category.isNotBlank())
-                        vm.income(kind,accountId,sum,category,note,date,selectedTagIds.toList())
+                        vm.income(kind,accountId,sum,category,note,date,selectedTagIds.toList(),template?.id)
                         if(saveTemplate) vm.addTemplate(templateName.ifBlank{category},kind,category,accountId,
-                            if(noAmountTemplate)0 else sum)
+                            if(noAmountTemplate)0 else sum,selectedTagIds.toList())
                     }
                     onClose()
                 } catch(e:Exception) {error=e.message?:"Проверьте введённые данные"}

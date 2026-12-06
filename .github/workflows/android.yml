@@ -37,8 +37,8 @@ jobs:
           test -f app/src/test/java/com/mamoro/karman/CsvHistoryExportTest.kt
           test -f app/src/test/java/com/mamoro/karman/HistoryAnalyticsTest.kt
           test -f app/src/test/java/com/mamoro/karman/LedgerDbMigrationTest.kt
-          grep -q 'versionCode = 11' app/build.gradle.kts
-          grep -q 'versionName = "1.1.0"' app/build.gradle.kts
+          grep -q 'versionCode = 12' app/build.gradle.kts
+          grep -q 'versionName = "1.1.1"' app/build.gradle.kts
           if find . -name '*.p12' -o -name '*.jks' -o -name '*.keystore' | grep -q .; then
             echo 'Private signing material must not be in the repository'; exit 1
           fi
@@ -62,7 +62,7 @@ jobs:
       - name: Upload debug APK (test only, not update-compatible)
         uses: actions/upload-artifact@v4
         with:
-          name: Karman-1.1.0-DEBUG-test-only
+          name: Karman-1.1.1-DEBUG-test-only
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Validate stable signing identity
@@ -114,14 +114,14 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@v4
         with:
-          name: Karman-1.1.0-RELEASE-signed
+          name: Karman-1.1.1-RELEASE-signed
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
       - name: Upload test and lint reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Karman-1.1.0-verification-reports
+          name: Karman-1.1.1-verification-reports
           path: |
             app/build/reports/tests/
             app/build/reports/lint-results-debug.html
