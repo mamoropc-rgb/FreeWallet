@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -30,14 +31,14 @@ class BalanceCurrencyGestureTest {
     private lateinit var pager: PagerState
     private lateinit var currencies: LazyListState
 
-    private fun screen() {
+    private fun screen(width: Dp = 240.dp, base: Long = 12345678900L) {
         compose.setContent {
             KarmanTheme("DARK", "FAST") {
                 pager = rememberPagerState(initialPage = 1, pageCount = { 3 })
                 currencies = rememberLazyListState()
-                HorizontalPager(pager, Modifier.size(240.dp, 400.dp)) { page ->
+                HorizontalPager(pager, Modifier.size(width, 400.dp)) { page ->
                     Column(Modifier.fillMaxSize()) {
-                        if (page == 1) BalanceCurrencySelector(Snapshot(), 12345678900L, {},
+                        if (page == 1) BalanceCurrencySelector(Snapshot(), base, {},
                             Modifier.fillMaxWidth(), currencies)
                         Box(Modifier.fillMaxWidth().weight(1f).testTag("page-body-$page")) {
                             Text("Page $page")
@@ -79,5 +80,20 @@ class BalanceCurrencyGestureTest {
         screen()
         compose.onNodeWithTag("page-body-1").performTouchInput { swipeLeft() }
         compose.runOnIdle { assertEquals(2, pager.currentPage) }
+    }
+
+    @Test fun currencyGesturesStayLocalEvenWhenAllCurrenciesFitOnScreen() {
+        screen(width = 400.dp, base = 0L)
+        compose.runOnIdle {
+            assertFalse(currencies.canScrollForward)
+            assertFalse(currencies.canScrollBackward)
+        }
+        val strip = compose.onNodeWithTag("balance-currencies")
+        strip.performTouchInput { swipeLeft() }
+        strip.performTouchInput { swipeRight() }
+        compose.runOnIdle {
+            assertEquals(1, pager.currentPage)
+            assertEquals(0f, pager.currentPageOffsetFraction, .001f)
+        }
     }
 }
