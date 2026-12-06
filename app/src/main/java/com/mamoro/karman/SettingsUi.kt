@@ -43,6 +43,8 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
     var feedback by remember {mutableStateOf("")}
     var importCandidate by remember {mutableStateOf<String?>(null)}
     var deleteTemplateCandidate by remember {mutableStateOf<Template?>(null)}
+    var tagTemplate by remember {mutableStateOf<Template?>(null)}
+    val templateTagIds=remember {mutableStateListOf<Long>()}
     var resetStage by remember {mutableIntStateOf(0)}
     var resetPhrase by remember {mutableStateOf("")}
     val context=LocalContext.current
@@ -171,13 +173,21 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
                     style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        item {TinySection("Быстрые шаблоны","+ Шаблон"){name="";amount="";start("template")}}
+        item {TinySection("Быстрые шаблоны","+ Шаблон"){
+            name="";amount="";templateTagIds.clear();start("template")}}
         if(s.templates.isEmpty()) item {EmptyText("Шаблон с суммой: быстрое проведение. Без суммы: готовая форма.")}
         items(s.templates,key={it.id}) {t ->
             KCard {
                 Row(verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {Text(t.title);Text(t.category,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                    Column(Modifier.weight(1f)) {
+                        Text(t.title);Text(t.category,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        if(t.tagIds.isNotEmpty()) Text(s.tags.filter {it.id in t.tagIds}.joinToString(" ") {"#${it.name}"},
+                            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     MoneyLine(t.amountMinor,s.accounts.firstOrNull{it.id==t.accountId}?.currency?:"RUB")
+                    TextButton(onClick={
+                        templateTagIds.clear();templateTagIds.addAll(t.tagIds);tagTemplate=t
+                    }) {Text("Теги")}
                     IconButton(onClick={deleteTemplateCandidate=t}) {
                         Icon(Icons.Default.DeleteOutline,contentDescription="Удалить шаблон",tint=MaterialTheme.colorScheme.error)
                     }
@@ -277,7 +287,7 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
                 "fx"->vm.pref(when(rateCode){"USD"->"usdPerBaseMicros";"EUR"->"eurPerBaseMicros";else->"bynPerBaseMicros"},
                     currencyToBaseMicro(amount).toString())
                 "template"->{vm.addTemplate(name,kind,category,accountId,
-                    if(amount.isBlank())0 else Money.parse(amount))}
+                    if(amount.isBlank())0 else Money.parse(amount),templateTagIds.toList())}
                 else ->{val value=Money.parse(amount);require(value>=0);vm.pref(dialog,value.toString())}
             }
             dialog=""
@@ -295,10 +305,25 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
             AccountChoices(s.accounts,accountId,{accountId=it})
             Text("Оставьте сумму пустой — шаблон будет без суммы.")
             AmountInput("Сумма (необязательно)",amount,{amount=it})
+            Text("Теги")
+            TagChipSelector(s.tags,templateTagIds) {id->
+                if(id in templateTagIds) templateTagIds.remove(id)
+                else if(templateTagIds.size<12) templateTagIds.add(id)
+            }
         } else {
             if(dialog=="fx") SimpleText("Рублей за 1 $rateCode",amount,{amount=it})
             else AmountInput("Сумма в ₽",amount,{amount=it})
         }
         if(error!=null)Text(error.orEmpty(),color=MaterialTheme.colorScheme.error)
+    }
+    tagTemplate?.let {template->
+        ActionDialog(title="Теги шаблона «${template.title}»",onClose={tagTemplate=null},submit={
+            vm.setTemplateTags(template.id,templateTagIds.toList());tagTemplate=null
+        }) {
+            TagChipSelector(s.tags,templateTagIds) {id->
+                if(id in templateTagIds) templateTagIds.remove(id)
+                else if(templateTagIds.size<12) templateTagIds.add(id)
+            }
+        }
     }
 }

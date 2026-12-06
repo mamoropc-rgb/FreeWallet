@@ -35,8 +35,8 @@ class KarmanViewModel(app: Application): AndroidViewModel(app) {
     fun refreshFromBankImport()=execute { /* Reload the latest SQLite snapshot. */ }
     fun dismissIssue(){ _issue.value=null }
     fun income(kind:String,accountId:Long,amount:Long,category:String,note:String,
-        day:LocalDate=LocalDate.now(), tagIds:List<Long> = emptyList()) =
-        execute { database.entry(kind,accountId,amount,category,note,day,tagIds=tagIds) }
+        day:LocalDate=LocalDate.now(), tagIds:List<Long> = emptyList(),templateId:Long?=null) =
+        execute { database.entry(kind,accountId,amount,category,note,day,tagIds=tagIds,templateId=templateId) }
     fun transfer(from:Long,to:Long,amount:Long,toAmount:Long?,date:LocalDate=LocalDate.now()) =
         execute { database.entry(Kind.TRANSFER,from,amount,"Перевод",date=date,toId=to,toAmount=toAmount) }
     fun editEntryDetails(id:Long,category:String,note:String,day:LocalDate,
@@ -60,8 +60,9 @@ class KarmanViewModel(app: Application): AndroidViewModel(app) {
         execute{database.plan(name,amount,accountId,date,freq,auto,true)}
     fun postPlan(id:Long)=execute{database.postPlan(id)}
     fun setBudget(cat:String,limit:Long)=execute{database.budget(cat,limit)}
-    fun addTemplate(name:String,kind:String,cat:String,accountId:Long,amount:Long)=
-        execute{database.template(name,kind,cat,accountId,amount)}
+    fun addTemplate(name:String,kind:String,cat:String,accountId:Long,amount:Long,
+        tagIds:List<Long> = emptyList())=execute{database.template(name,kind,cat,accountId,amount,tagIds)}
+    fun setTemplateTags(id:Long,tagIds:List<Long>)=execute{database.setTemplateTags(id,tagIds)}
     fun deleteTemplate(id:Long)=execute{database.deleteTemplate(id)}
     fun pref(key:String,value:String)=execute{database.setPreference(key,value)}
     suspend fun export():String=withContext(Dispatchers.IO){database.exportJson()}

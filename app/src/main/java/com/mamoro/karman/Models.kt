@@ -24,7 +24,7 @@ data class WalletCategory(val id: Long, val name: String, val kind: String,
 data class WalletTag(val id: Long, val name: String, val colorHex: String = "#A773FF")
 data class Budget(val id: Long, val category: String, val monthlyLimitMinor: Long)
 data class Template(val id: Long, val title: String, val kind: String, val category: String,
-    val accountId: Long, val amountMinor: Long)
+    val accountId: Long, val amountMinor: Long, val tagIds: List<Long> = emptyList())
 data class Bond(val id: Long, val name: String, val nominalMinor: Long, val quoteMinor: Long,
     val couponBps: Int, val accountId: Long)
 data class Lot(val id: Long, val bondId: Long, val quantity: Long, val costMinor: Long, val day: String)
