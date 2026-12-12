@@ -11,3 +11,4 @@ local.properties
 signing.properties
 secrets*
 .DS_Store
+.kotlin/

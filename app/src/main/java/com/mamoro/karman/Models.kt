@@ -13,7 +13,8 @@ data class Entry(
     val amountMinor: Long, val baseMinor: Long, val category: String,
     val note: String = "", val toAccount: Long? = null,
     val toAmountMinor: Long? = null, val sourceKey: String? = null,
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val rateMicros: Long? = null
 )
 
 data class Goal(val id: Long, val title: String, val targetMinor: Long, val savedMinor: Long, val reserve: Boolean)
@@ -51,6 +52,7 @@ data class Snapshot(
     val tags: List<WalletTag> = emptyList()
 )
 object Kind {
+    const val ADJUSTMENT = "BALANCE_ADJUSTMENT"
     const val EXPENSE = "EXPENSE"
     const val INCOME = "INCOME"
     const val TRANSFER = "TRANSFER"

@@ -74,7 +74,7 @@ fun AmountInput(label: String, value: String, onValue: (String) -> Unit, modifie
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val current = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
     SideEffect { if (field != current) field = current }
-    OutlinedTextField(value = current, onValueChange = { proposed ->
+    OutlinedTextField(enabled = !LocalFormBusy.current, value = current, onValueChange = { proposed ->
         val normalized = normalizeMoneyInput(proposed)
         field = normalized
         if (normalized.text != value) onValue(normalized.text)

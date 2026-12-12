@@ -9,19 +9,6 @@ class BankSubaccountsTest {
     private val savings = Account(2, "Накопительный", "RUB", 750_000L, 750_000L, 1_000_000L,
         bankGroup = "Т-Банк", cardLast4 = "8002")
 
-    @Test fun exactCardSuffixRoutesToCorrectSubaccount() {
-        val all = listOf(primary, savings)
-        assertEquals(primary.id, BankSubaccounts.routeTBankPurchase(all,BankPurchase("Магнит",15000,"2017"), 2)?.id)
-        assertEquals(savings.id, BankSubaccounts.routeTBankPurchase(all,BankPurchase("Аптека",2700,"8002"), 1)?.id)
-    }
-
-    @Test fun ambiguousOrWrongSuffixNeverMakesUpAnAccount() {
-        val all = listOf(primary, savings)
-        assertNull(BankSubaccounts.routeTBankPurchase(all,BankPurchase("Магнит",15000), 1))
-        assertNull(BankSubaccounts.routeTBankPurchase(all,BankPurchase("Магнит",15000,"9999"), 1))
-        assertEquals(primary.id,BankSubaccounts.routeTBankPurchase(listOf(primary),BankPurchase("Магнит",15000),2)?.id)
-    }
-
     @Test fun groupingNeverChangesCashBalanceOrDuplicatesBankTotal() {
         val s=Snapshot(accounts=listOf(primary, savings))
         assertEquals(950_000L,LedgerMath.cashBase(s))

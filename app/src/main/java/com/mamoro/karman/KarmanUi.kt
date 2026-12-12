@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -109,9 +110,11 @@ fun KarmanApp(vm:KarmanViewModel=viewModel()) {
     // Refresh date-driven values when the app returns to foreground after midnight.
     var currentDay by remember { mutableStateOf(LocalDate.now()) }
     val pager=rememberPagerState(pageCount={tabs.size})
-    var quick by remember { mutableStateOf<Template?>(null) }
-    var quickKind by remember { mutableStateOf(Kind.EXPENSE) }
-    var showQuick by remember { mutableStateOf(false) }
+    var quickId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val quick=s.templates.firstOrNull{it.id==quickId}
+    val quickWriter=rememberFormSave(vm)
+    var quickKind by rememberSaveable { mutableStateOf(Kind.EXPENSE) }
+    var showQuick by rememberSaveable { mutableStateOf(false) }
     var analyticsActive by remember { mutableStateOf(false) }
     val snackbar=remember { SnackbarHostState() }
     val scope=rememberCoroutineScope()
@@ -120,9 +123,8 @@ fun KarmanApp(vm:KarmanViewModel=viewModel()) {
         vm.refreshScheduled()
     }
     LaunchedEffect(issue) { if(issue!=null) { snackbar.showSnackbar(issue?:"Ошибка"); vm.dismissIssue() } }
-    LaunchedEffect(vm) { BankImportUpdates.updates.collect { vm.refreshFromBankImport() } }
     BackHandler(enabled=true) {
-        when { showQuick->{showQuick=false;quick=null}
+        when { showQuick->{showQuick=false;quickId=null}
             pager.currentPage!=0->pager.requestScrollToPage(0)
             else -> Unit // Never exit when already on root.
         }
@@ -136,7 +138,7 @@ fun KarmanApp(vm:KarmanViewModel=viewModel()) {
         floatingActionButton={
             // Home already has four prominent actions; avoid covering the Goals card.
             if(pager.currentPage==2 || (pager.currentPage==1 && !analyticsActive)) FloatingActionButton(
-                onClick={quick=null;quickKind=Kind.EXPENSE;showQuick=true},
+                onClick={quickId=null;quickKind=Kind.EXPENSE;showQuick=true},
                 containerColor=MaterialTheme.colorScheme.primary, contentColor=MaterialTheme.colorScheme.onPrimary,
                 shape=RoundedCornerShape(18.dp)) {Icon(Icons.Default.Add,"Новая операция")}
         },
@@ -157,11 +159,10 @@ fun KarmanApp(vm:KarmanViewModel=viewModel()) {
             beyondViewportPageCount=0) {page ->
             when(page) {
                 0->HomeTab(s,vm,currentDay,onQuick={ template->
-                    if(template.amountMinor>0) vm.income(template.kind,template.accountId,template.amountMinor,template.category,"",
-                        tagIds=template.tagIds)
-                    else {quick=template;showQuick=true}
+                    if(template.amountMinor>0) quickWriter.submit {vm.income(template.kind,template.accountId,template.amountMinor,template.category,"",tagIds=template.tagIds)}
+                    else {quickId=template.id;showQuick=true}
                 },onNavigate={pager.requestScrollToPage(it)},onNewOperation={kind ->
-                    quick=null;quickKind=kind;showQuick=true
+                    quickId=null;quickKind=kind;showQuick=true
                 })
                 1->HistoryTab(s,vm,currentDay,onAnalyticsModeChange={analyticsActive=it})
                 2->PlansTab(s,vm)
@@ -170,7 +171,7 @@ fun KarmanApp(vm:KarmanViewModel=viewModel()) {
             }
         }
     }
-    if(showQuick) QuickEntrySheet(s,vm,quick,defaultKind=quickKind,onClose={showQuick=false;quick=null})
+    if(showQuick) QuickEntrySheet(s,vm,quick,defaultKind=quickKind,onClose={showQuick=false;quickId=null})
     }
 }
 
@@ -205,7 +206,7 @@ fun HomeTab(s:Snapshot,vm:KarmanViewModel,today:LocalDate,onQuick:(Template)->Un
 
 @Composable
 fun TransactionRow(e:Entry,s:Snapshot,modifier:Modifier=Modifier, trailing: (@Composable () -> Unit)?=null) {
-    val incoming=e.kind in listOf(Kind.INCOME,Kind.COUPON,Kind.SELL)
+    val incoming=e.kind in listOf(Kind.INCOME,Kind.COUPON,Kind.SELL) || (e.kind==Kind.ADJUSTMENT && e.amountMinor>0)
     val account=s.accounts.find{it.id==e.fromAccount}
     val catalog=s.categories.firstOrNull { it.kind==e.kind && it.name==e.category }
     KCard(modifier) {
@@ -218,12 +219,13 @@ fun TransactionRow(e:Entry,s:Snapshot,modifier:Modifier=Modifier, trailing: (@Co
             }
             Column(Modifier.weight(1f)) {
                 Text(e.category.ifEmpty {if(incoming) "Доход" else "Расход"},fontWeight=FontWeight.Medium)
-                Text("${e.day} · ${account?.name?:"Счёт"}${if(e.note.isNotBlank()) " · ${e.note}" else ""}${if(e.tags.isNotEmpty()) " · ${e.tags.take(3).joinToString(" ") { "#$it" }}" else ""}",
+                Text("${e.day} · ${account?.name?:"Счёт"}${if(e.kind==Kind.TRANSFER) " → "+s.accounts.firstOrNull{it.id==e.toAccount}?.name.orEmpty() else ""}${if(e.note.isNotBlank()) " · ${e.note}" else ""}${if(e.tags.isNotEmpty()) " · ${e.tags.take(3).joinToString(" ") { "#$it" }}" else ""}",
                     color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis)
             }
             Column(horizontalAlignment=Alignment.End) {
-                Text("${if(incoming)"+" else "−"}${Money.text(e.amountMinor,account?.currency?:"RUB")}",
+                Text("${if(incoming)"+" else "−"}${Money.text(kotlin.math.abs(e.amountMinor),account?.currency?:"RUB")}",
                     color=if(incoming)Green else MaterialTheme.colorScheme.onSurface,fontWeight=FontWeight.SemiBold)
+                if(e.kind==Kind.TRANSFER) Text("Зачислено: ${Money.text(e.toAmountMinor?:0L,s.accounts.firstOrNull{it.id==e.toAccount}?.currency?:"RUB")}",style=MaterialTheme.typography.labelSmall)
                 if(account?.currency!="RUB") Text(Money.text(e.baseMinor,"RUB"),color=MaterialTheme.colorScheme.onSurfaceVariant,
                     style=MaterialTheme.typography.labelSmall)
             }
@@ -237,25 +239,31 @@ fun TransactionRow(e:Entry,s:Snapshot,modifier:Modifier=Modifier, trailing: (@Co
 fun HistoryTab(s:Snapshot,vm:KarmanViewModel,today:LocalDate,
                onAnalyticsModeChange:(Boolean)->Unit) {
     var filter by remember {mutableStateOf("ALL")}
-    var chosen by remember {mutableStateOf<Entry?>(null)}
-    var editing by remember {mutableStateOf(false)}
+    var chosenId by rememberSaveable {mutableStateOf<Long?>(null)}
+    val chosen=s.entries.firstOrNull{it.id==chosenId}
+    val originalChosen=remember(chosenId){chosen}
+    var editing by rememberSaveable {mutableStateOf(false)}
     var pendingDelete by remember {mutableStateOf<Entry?>(null)}
-    var editedCategory by remember {mutableStateOf("")}
-    var editedNote by remember {mutableStateOf("")}
-    var editedDate by remember {mutableStateOf("")}
-    var editedTagIds by remember {mutableStateOf<List<Long>>(emptyList())}
+    var editedCategory by rememberSaveable {mutableStateOf("")}
+    var editedNote by rememberSaveable {mutableStateOf("")}
+    var editedDate by rememberSaveable {mutableStateOf("")}
+    var editedTagIds by rememberSaveable {mutableStateOf<List<Long>>(emptyList())}
     var tagFilter by remember {mutableStateOf<Long?>(null)}
+    var editedAmount by rememberSaveable {mutableStateOf("")}
+    var editedCredit by rememberSaveable {mutableStateOf("")}
+    val editWriter=rememberFormSave(vm)
     var editError by remember {mutableStateOf<String?>(null)}
     var category by remember {mutableStateOf<String?>(null)}
     var search by remember { mutableStateOf("") }
     var showSearch by remember {mutableStateOf(false)}
     var selectedMode by rememberSaveable {mutableStateOf("OPERATIONS")}
     LaunchedEffect(selectedMode) { onAnalyticsModeChange(selectedMode=="ANALYTICS") }
-    var monthOffset by rememberSaveable {mutableIntStateOf(0)}
+    var monthKey by rememberSaveable {mutableStateOf(YearMonth.from(today).toString())}
     var selectedAccount by rememberSaveable {mutableStateOf("ALL")}
     var monthMenu by remember {mutableStateOf(false)}
     var accountMenu by remember {mutableStateOf(false)}
-    val month=YearMonth.from(today).minusMonths(monthOffset.toLong())
+    val month=YearMonth.parse(monthKey)
+    val historyMonths=remember(s.entries,today){((0L..11L).map{YearMonth.from(today).minusMonths(it)} + s.entries.map{YearMonth.from(LocalDate.parse(it.day))}).distinct().sortedDescending()}
     val ru=java.util.Locale.forLanguageTag("ru-RU")
     val accountIds=remember(s.accounts,selectedAccount) {when {
         selectedAccount=="ALL" -> null
@@ -292,6 +300,7 @@ fun HistoryTab(s:Snapshot,vm:KarmanViewModel,today:LocalDate,
         dayRows.sumOf { row -> when(row.kind) {
             Kind.INCOME -> row.baseMinor
             Kind.EXPENSE -> -row.baseMinor
+            Kind.ADJUSTMENT -> row.baseMinor
             else -> 0L
         } }
     } }
@@ -313,10 +322,9 @@ fun HistoryTab(s:Snapshot,vm:KarmanViewModel,today:LocalDate,
                         label={Text(month.format(java.time.format.DateTimeFormatter.ofPattern("LLLL yyyy",ru)))},
                         trailingIcon={Icon(Icons.Default.ArrowDropDown,null)})
                     DropdownMenu(expanded=monthMenu,onDismissRequest={monthMenu=false}) {
-                        (0..11).forEach {offset->
-                            val m=YearMonth.from(today).minusMonths(offset.toLong())
+                        historyMonths.forEach {m->
                             DropdownMenuItem(text={Text(m.format(java.time.format.DateTimeFormatter.ofPattern("LLLL yyyy",ru)))},
-                                onClick={monthOffset=offset;monthMenu=false;category=null})
+                                onClick={monthKey=m.toString();monthMenu=false;category=null})
                         }
                     }
                 }
@@ -346,7 +354,7 @@ fun HistoryTab(s:Snapshot,vm:KarmanViewModel,today:LocalDate,
         }
         if(selectedMode=="ANALYTICS") {
             item(key="analytics_dashboard") {
-                HistoryAnalyticsDashboard(s,month,accountIds,today)
+                HistoryAnalyticsDashboard(s,month,accountIds,today){name->filter="OUT";category=name;search="";tagFilter=null;selectedMode="OPERATIONS"}
             }
         } else {
             if(showSearch) item(key="history_search") {
@@ -425,7 +433,8 @@ fun HistoryTab(s:Snapshot,vm:KarmanViewModel,today:LocalDate,
                 }
                 item(key="entry_${e.id}") {
                     TransactionRow(e,s,Modifier.clickable {
-                        chosen=e;editing=false;editedCategory=e.category;editedNote=e.note;editedDate=e.day
+                        chosenId=e.id;editing=false;editedCategory=e.category;editedNote=e.note;editedDate=e.day
+                        editedAmount=moneyValue(e.amountMinor);editedCredit=e.toAmountMinor?.let(::moneyValue).orEmpty();editWriter.clearError()
                         editedTagIds=s.tags.filter { it.name in e.tags }.map { it.id };editError=null
                     })
                 }
@@ -433,39 +442,39 @@ fun HistoryTab(s:Snapshot,vm:KarmanViewModel,today:LocalDate,
             item(key="history_bottom") {Spacer(Modifier.height(90.dp))}
         }
     }
-    if(chosen!=null && !editing) AlertDialog(onDismissRequest={chosen=null},
+    if(chosen!=null && !editing) AlertDialog(onDismissRequest={chosenId=null},
         title={Text(chosen?.category?:"Операция")},
         text={Text("${chosen?.day}\n${chosen?.note.orEmpty()}")},
         confirmButton={
             Row {
-                if(chosen?.kind in listOf(Kind.EXPENSE,Kind.INCOME) &&
-                    (chosen?.sourceKey==null || chosen?.sourceKey?.startsWith("bank:v1:")==true))
+                if(chosen?.kind in listOf(Kind.EXPENSE,Kind.INCOME,Kind.TRANSFER,Kind.ADJUSTMENT))
                     TextButton(onClick={editing=true}) {Text("Изменить")}
-                if(chosen?.kind in listOf(Kind.EXPENSE,Kind.INCOME,Kind.TRANSFER)&&chosen?.sourceKey==null)
-                    TextButton(onClick={pendingDelete=chosen;chosen=null}) {Text("Удалить",color=MaterialTheme.colorScheme.error)}
+                if(chosen?.kind in listOf(Kind.EXPENSE,Kind.INCOME,Kind.TRANSFER,Kind.ADJUSTMENT))
+                    TextButton(onClick={pendingDelete=chosen;chosenId=null}) {Text("Удалить",color=MaterialTheme.colorScheme.error)}
             }
-        },dismissButton={TextButton(onClick={chosen=null}){Text("Закрыть")}})
-    if(pendingDelete!=null) AlertDialog(onDismissRequest={pendingDelete=null},
+        },dismissButton={TextButton(onClick={chosenId=null}){Text("Закрыть")}})
+    if(pendingDelete!=null) AlertDialog(onDismissRequest={if(!editWriter.busy)pendingDelete=null},
         title={Text("Удалить операцию?")},
         text={Text("Запись исчезнет из истории, а баланс будет пересчитан.")},
-        confirmButton={TextButton(onClick={pendingDelete?.let{vm.deleteEntry(it.id)};pendingDelete=null}) {
+        confirmButton={TextButton(enabled=!editWriter.busy,onClick={editWriter.submit(onSuccess={pendingDelete=null}){vm.deleteEntry(requireNotNull(pendingDelete).id)}}) {
             Text("Удалить",color=MaterialTheme.colorScheme.error)
-        }},dismissButton={TextButton(onClick={pendingDelete=null}){Text("Отмена")}})
-    if(chosen!=null && editing) ActionDialog("Изменить сведения",onClose={chosen=null;editing=false},submit={
-        try {
-            vm.editEntryDetails(requireNotNull(chosen).id,editedCategory,editedNote,
-                LocalDate.parse(editedDate),editedTagIds)
-            chosen=null;editing=false
-        } catch(ex:Exception) {editError=ex.message?:"Ошибка"}
-    }) {
-        SimpleText("Категория",editedCategory,{editedCategory=it})
-        SimpleText("Комментарий",editedNote,{editedNote=it})
-        Text("Теги",style=MaterialTheme.typography.labelLarge)
-        TagChipSelector(s.tags,editedTagIds) { id ->
-            editedTagIds=if(id in editedTagIds) editedTagIds-id else (editedTagIds+id).take(12)
+        }},dismissButton={TextButton(enabled=!editWriter.busy,onClick={pendingDelete=null}){Text("Отмена")}})
+    if(chosen!=null && editing) ActionDialog("Изменить операцию",onClose={chosenId=null;editing=false},saving=editWriter.busy,error=editWriter.error,
+        submit={editWriter.submit(onSuccess={chosenId=null;editing=false}){
+            vm.editEntry(requireNotNull(originalChosen),Money.parse(editedAmount),editedCredit.takeIf{it.isNotBlank()}?.let(Money::parse),editedCategory,editedNote,LocalDate.parse(editedDate),editedTagIds)
+        }}) {
+        val row=requireNotNull(chosen)
+        if(row.kind==Kind.ADJUSTMENT) SimpleText("Изменение баланса (+/−)",editedAmount,{editedAmount=it})
+        else AmountInput("Сумма операции",editedAmount,{editedAmount=it})
+        if(row.kind==Kind.TRANSFER && s.accounts.first{it.id==row.fromAccount}.currency!=s.accounts.first{it.id==row.toAccount}.currency)
+            AmountInput("Сумма зачисления",editedCredit,{editedCredit=it})
+        if(row.kind in listOf(Kind.EXPENSE,Kind.INCOME)) {
+            SimpleText("Категория",editedCategory,{editedCategory=it})
+            Text("Теги");TagChipSelector(s.tags,editedTagIds){id->editedTagIds=if(id in editedTagIds)editedTagIds-id else(editedTagIds+id).take(12)}
         }
+        SimpleText("Комментарий",editedNote,{editedNote=it})
         SimpleText("Дата (ГГГГ-ММ-ДД)",editedDate,{editedDate=it})
-        if(editError!=null) Text(editError.orEmpty(),color=MaterialTheme.colorScheme.error)
+        Text("При изменении суммы будет пересчитан связанный счёт. Другие операции сохранятся.",style=MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -475,14 +484,14 @@ private val incomes=listOf("Зарплата","Подработка","Подар
 private fun moneyRaw(value:Long):String = if(value==0L) "" else java.math.BigDecimal.valueOf(value,2).toPlainString()
 @Composable
 fun SimpleText(label:String,value:String,onValue:(String)->Unit,modifier:Modifier=Modifier) {
-    OutlinedTextField(value=value,onValueChange=onValue,label={Text(label)},singleLine=true,modifier=modifier.fillMaxWidth())
+    OutlinedTextField(enabled=!LocalFormBusy.current,value=value,onValueChange=onValue,label={Text(label)},singleLine=true,modifier=modifier.fillMaxWidth())
 }
 @Composable
 fun AccountChoices(accounts:List<Account>,selected:Long,onChange:(Long)->Unit) {
     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp),
         modifier=Modifier.fillMaxWidth()) {
         items(accounts,key={it.id}) { a->
-            FilterChip(selected=selected==a.id,onClick={onChange(a.id)},label={Text("${a.name} · ${a.currency}")})
+            FilterChip(enabled=!LocalFormBusy.current,selected=selected==a.id,onClick={onChange(a.id)},label={Text("${a.name} · ${a.currency}")})
         }
     }
 }
@@ -499,28 +508,31 @@ fun QuickEntrySheet(s:Snapshot,vm:KarmanViewModel,template:Template?,
     val lastIncome=s.entries.firstOrNull{it.kind==Kind.INCOME}
     val initialKind=template?.kind?:defaultKind
     val recentForKind=if(initialKind==Kind.INCOME) lastIncome else lastExpense
-    var kind by remember(template?.id,defaultKind){mutableStateOf(initialKind)}
-    var amount by remember(template?.id){mutableStateOf(moneyRaw(template?.amountMinor?:0))}
-    var accountId by remember(template?.id,defaultKind) {mutableLongStateOf(template?.accountId?:recentForKind?.fromAccount?:s.accounts.firstOrNull()?.id?:0)}
-    var category by remember(template?.id,defaultKind) {
+    var kind by rememberSaveable(template?.id,defaultKind){mutableStateOf(initialKind)}
+    var amount by rememberSaveable(template?.id){mutableStateOf(moneyRaw(template?.amountMinor?:0))}
+    var accountId by rememberSaveable(template?.id,defaultKind) {mutableLongStateOf(template?.accountId?:recentForKind?.fromAccount?:s.accounts.firstOrNull()?.id?:0)}
+    var category by rememberSaveable(template?.id,defaultKind) {
         mutableStateOf(template?.category?:recentForKind?.category?:if(initialKind==Kind.INCOME)"Зарплата" else "Продукты")
     }
-    var note by remember {mutableStateOf("")}
-    val selectedTagIds=remember(template?.id) {mutableStateListOf<Long>().apply {addAll(template?.tagIds.orEmpty())}}
+    var note by rememberSaveable {mutableStateOf("")}
+    var selectedTagIds by rememberSaveable(template?.id) {mutableStateOf(template?.tagIds.orEmpty())}
     var creatingCategory by remember {mutableStateOf(false)}
     var creatingTag by remember {mutableStateOf(false)}
-    var selectedDay by remember {mutableStateOf(LocalDate.now().toString())}
-    var extra by remember {mutableStateOf(false)}
-    var saveTemplate by remember {mutableStateOf(false)}
-    var templateName by remember {mutableStateOf("")}
-    var noAmountTemplate by remember {mutableStateOf(false)}
-    var toAccount by remember {mutableLongStateOf(s.accounts.firstOrNull{it.id!=accountId}?.id?:accountId)}
-    var toAmount by remember {mutableStateOf("")}
+    var selectedDay by rememberSaveable {mutableStateOf(LocalDate.now().toString())}
+    var extra by rememberSaveable {mutableStateOf(false)}
+    var saveTemplate by rememberSaveable {mutableStateOf(false)}
+    var templateName by rememberSaveable {mutableStateOf("")}
+    var noAmountTemplate by rememberSaveable {mutableStateOf(false)}
+    var toAccount by rememberSaveable {mutableLongStateOf(s.accounts.firstOrNull{it.id!=accountId}?.id?:accountId)}
+    var toAmount by rememberSaveable {mutableStateOf("")}
     var error by remember {mutableStateOf<String?>(null)}
     val focusRequester=remember{FocusRequester()}
-    LaunchedEffect(Unit){focusRequester.requestFocus()}
-    ModalBottomSheet(onDismissRequest=onClose,containerColor=MaterialTheme.colorScheme.surface,
+    val writer=rememberFormSave(vm)
+    var placed by remember {mutableStateOf(false)}
+    LaunchedEffect(placed){if(placed)focusRequester.requestFocus()}
+    ModalBottomSheet(onDismissRequest={if(!writer.busy)onClose()},containerColor=MaterialTheme.colorScheme.surface,
         sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+        CompositionLocalProvider(LocalFormBusy provides writer.busy) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(androidx.compose.foundation.rememberScrollState())
             .padding(horizontal=20.dp).padding(bottom=30.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text(if(template!=null)template.title else "Новая операция",style=MaterialTheme.typography.headlineSmall,
@@ -528,7 +540,7 @@ fun QuickEntrySheet(s:Snapshot,vm:KarmanViewModel,template:Template?,
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 listOf(Kind.EXPENSE to "Расход",Kind.INCOME to "Доход",Kind.TRANSFER to "Перевод").forEach{(k,name)->
                     FilterChip(selected=kind==k,onClick={
-                        kind=k
+                        kind=k;toAmount=""
                         val last=if(k==Kind.INCOME)lastIncome else lastExpense
                         category=last?.category?:if(k==Kind.INCOME)"Зарплата" else "Продукты"
                         if(last!=null) accountId=last.fromAccount
@@ -536,15 +548,15 @@ fun QuickEntrySheet(s:Snapshot,vm:KarmanViewModel,template:Template?,
                     },label={Text(name)})
                 }
             }
-            AmountInput("Сумма",amount,{amount=it},Modifier.focusRequester(focusRequester))
+            AmountInput("Сумма",amount,{amount=it},Modifier.focusRequester(focusRequester).onGloballyPositioned{placed=true})
             Text("Счёт",color=MaterialTheme.colorScheme.onSurfaceVariant)
             AccountChoices(s.accounts,accountId,{newId ->
-                accountId=newId
+                accountId=newId;toAmount=""
                 if(toAccount==newId) toAccount=s.accounts.firstOrNull{it.id!=newId}?.id?:newId
             })
             if(kind==Kind.TRANSFER) {
                 Text("На счёт",color=MaterialTheme.colorScheme.onSurfaceVariant)
-                AccountChoices(s.accounts.filter{it.id!=accountId},toAccount,{toAccount=it})
+                AccountChoices(s.accounts.filter{it.id!=accountId},toAccount,{toAccount=it;toAmount=""})
                 if(s.accounts.find{it.id==accountId}?.currency!=s.accounts.find{it.id==toAccount}?.currency)
                     AmountInput("Зачислится (необязательно)",toAmount,{toAmount=it})
             } else {
@@ -568,8 +580,8 @@ fun QuickEntrySheet(s:Snapshot,vm:KarmanViewModel,template:Template?,
                 }
                 Text("Теги",color=MaterialTheme.colorScheme.onSurfaceVariant)
                 TagChipSelector(s.tags,selectedTagIds) { id ->
-                    if(id in selectedTagIds) selectedTagIds.remove(id)
-                    else if(selectedTagIds.size<12) selectedTagIds.add(id)
+                    if(id in selectedTagIds) selectedTagIds=selectedTagIds-id
+                    else if(selectedTagIds.size<12) selectedTagIds=selectedTagIds+id
                 }
                 TextButton(onClick={creatingTag=true}) {
                     Icon(Icons.Default.Add,null,modifier=Modifier.size(17.dp))
@@ -597,30 +609,28 @@ fun QuickEntrySheet(s:Snapshot,vm:KarmanViewModel,template:Template?,
                 }
             }
             if(error!=null) Text(error.orEmpty(),color=MaterialTheme.colorScheme.error)
-            PrimaryAction("Сохранить", click = {
-                try {
-                    val sum=Money.parse(amount);require(sum>0){"Введите сумму больше нуля"}
-                    require(accountId!=0L)
-                    val date=LocalDate.parse(selectedDay)
-                    if(kind==Kind.TRANSFER) {
-                        require(s.accounts.size>1&&toAccount!=accountId){"Добавьте второй счёт"}
-                        vm.transfer(accountId,toAccount,sum,toAmount.takeIf{it.isNotBlank()}?.let(Money::parse),date)
-                    } else {
-                        require(category.isNotBlank())
-                        vm.income(kind,accountId,sum,category,note,date,selectedTagIds.toList(),template?.id)
-                        if(saveTemplate) vm.addTemplate(templateName.ifBlank{category},kind,category,accountId,
-                            if(noAmountTemplate)0 else sum,selectedTagIds.toList())
-                    }
-                    onClose()
-                } catch(e:Exception) {error=e.message?:"Проверьте введённые данные"}
-            })
+            writer.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            PrimaryAction(if(writer.busy)"Сохранение…" else "Сохранить",enabled=!writer.busy,click={writer.submit(onSuccess=onClose){
+                val sum=Money.parse(amount);require(sum>0){"Введите сумму больше нуля"}
+                require(accountId!=0L);val date=LocalDate.parse(selectedDay)
+                if(kind==Kind.TRANSFER){
+                    require(s.accounts.size>1&&toAccount!=accountId){"Добавьте второй счёт"}
+                    val same=s.accounts.first{it.id==accountId}.currency==s.accounts.first{it.id==toAccount}.currency
+                    vm.transfer(accountId,toAccount,sum,if(same)null else toAmount.takeIf{it.isNotBlank()}?.let(Money::parse),date,note)
+                }else {
+                    require(category.isNotBlank())
+                    vm.incomeWithTemplate(kind,accountId,sum,category,note,date,selectedTagIds,template?.id,
+                        if(saveTemplate)templateName.ifBlank{category} else null,if(noAmountTemplate)0 else sum)
+                }
+            }})
+        }
         }
     }
-    if(creatingCategory) CategoryEditorDialog(original=null,kind=kind,
+
+    if(creatingCategory) CategoryEditorDialog(original=null,kind=kind,saving=writer.busy,saveError=writer.error,
         onDismiss={creatingCategory=false},onSave={name,color,icon->
-            vm.saveCategory(null,name,kind,color,icon)
-            category=name;creatingCategory=false
+            writer.submit(onSuccess={category=name;creatingCategory=false}){vm.saveCategory(null,name,kind,color,icon)}
         })
-    if(creatingTag) TagEditorDialog(original=null,onDismiss={creatingTag=false},
-        onSave={name,color->vm.saveTag(null,name,color);creatingTag=false})
+    if(creatingTag) TagEditorDialog(original=null,saving=writer.busy,saveError=writer.error,onDismiss={creatingTag=false},
+        onSave={name,color->writer.submit(onSuccess={creatingTag=false}){vm.saveTag(null,name,color)}})
 }

@@ -45,7 +45,8 @@ class LedgerMathTest {
         val plan=Plan(1,"Интернет",10000,1,"2026-11-10","MONTHLY",false,true,10)
         val setting=Settings(extraReserveMinor=20000,sharedReserveMinor=0,coveredPlansMinor=5000)
         val snap=Snapshot(accounts=listOf(rub),goals=listOf(Goal(1,"Цель",50000,30000,true)),plans=listOf(plan),settings=setting)
-        assertEquals(1945000L,LedgerMath.availableBase(snap,LocalDate.of(2026,11,10)))
+        // Both 10 November and the inclusive 10 December occurrence are reserved.
+        assertEquals(1935000L,LedgerMath.availableBase(snap,LocalDate.of(2026,11,10)))
     }
     @Test fun monthlyRecurrenceDoesNotDriftAfterFebruary() {
         val jan=LocalDate.parse("2026-01-31")

@@ -110,11 +110,9 @@ class TemplateTagsTest {
         val id = db.template("Раньше", Kind.EXPENSE, "Кафе", account(), 0)
         db.entry(Kind.INCOME, account(), 90000, "Зарплата", tagIds = listOf(tag))
         db.setPreference("themeMode", "LIGHT")
-        db.writableDatabase.execSQL("DROP TABLE template_tags")
-        db.writableDatabase.version = 3
-        db.close(); db = LedgerDb(context)
+        recreateLegacyDatabase(context,db,3); db = LedgerDb(context)
         val state = db.snapshot()
-        assertEquals(4, db.readableDatabase.version)
+        assertEquals(5, db.readableDatabase.version)
         assertEquals(90000L, LedgerMath.totalBase(state))
         assertEquals(listOf("Работа"), state.entries.single().tags)
         assertEquals(id, state.templates.single().id)

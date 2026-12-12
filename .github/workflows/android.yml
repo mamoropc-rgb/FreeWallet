@@ -26,10 +26,6 @@ jobs:
           test -f app/src/main/java/com/mamoro/karman/PremiumHomeUi.kt
           test -f app/src/main/java/com/mamoro/karman/UntilIncomeMath.kt
           test -f app/src/main/java/com/mamoro/karman/PremiumFxPolicy.kt
-          test -f app/src/main/java/com/mamoro/karman/BankNotificationListener.kt
-          test -f app/src/main/java/com/mamoro/karman/BankPushParser.kt
-          test -f app/src/main/java/com/mamoro/karman/BankImportRules.kt
-          test -f app/src/main/java/com/mamoro/karman/BankImportSettingsUi.kt
           test -f app/src/main/java/com/mamoro/karman/BankSubaccounts.kt
           test -f app/src/main/java/com/mamoro/karman/HistoryAnalytics.kt
           test -f app/src/main/java/com/mamoro/karman/HistoryAnalyticsUi.kt
@@ -37,8 +33,8 @@ jobs:
           test -f app/src/test/java/com/mamoro/karman/CsvHistoryExportTest.kt
           test -f app/src/test/java/com/mamoro/karman/HistoryAnalyticsTest.kt
           test -f app/src/test/java/com/mamoro/karman/LedgerDbMigrationTest.kt
-          grep -q 'versionCode = 12' app/build.gradle.kts
-          grep -q 'versionName = "1.1.1"' app/build.gradle.kts
+          grep -q 'versionCode = 13' app/build.gradle.kts
+          grep -q 'versionName = "1.2.0"' app/build.gradle.kts
           if find . -name '*.p12' -o -name '*.jks' -o -name '*.keystore' | grep -q .; then
             echo 'Private signing material must not be in the repository'; exit 1
           fi
@@ -53,16 +49,16 @@ jobs:
           packages: 'platform-tools'
       - name: SDK platform 35
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-      - name: Gradle 8.9
+      - name: Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.10.2'
       - name: Test, lint, assemble debug
-        run: gradle --no-daemon --console=plain :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: gradle --no-daemon --console=plain :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug
       - name: Upload debug APK (test only, not update-compatible)
         uses: actions/upload-artifact@v4
         with:
-          name: Karman-1.1.1-DEBUG-test-only
+          name: Karman-1.2.0-DEBUG-test-only
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Validate stable signing identity
@@ -114,15 +110,16 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@v4
         with:
-          name: Karman-1.1.1-RELEASE-signed
+          name: Karman-1.2.0-RELEASE-signed
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
       - name: Upload test and lint reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Karman-1.1.1-verification-reports
+          name: Karman-1.2.0-verification-reports
           path: |
             app/build/reports/tests/
-            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-*.html
+            app/build/reports/audit/
           if-no-files-found: ignore

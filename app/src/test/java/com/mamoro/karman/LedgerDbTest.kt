@@ -107,8 +107,6 @@ class LedgerDbTest {
         assertEquals("DARK",state.settings.themeMode)
         assertFalse(state.settings.bankImportEnabled)
         assertEquals(0L,state.settings.bankImportAccountId)
-        assertEquals(0,db.importBankPurchases(BankPushParser.T_BANK_PACKAGE,
-            listOf(BankPurchase("Магнит",500_00L)),System.currentTimeMillis()))
         val json=db.exportJson()
         assertFalse(json.contains("Важное"))
         assertFalse(json.contains("Новая категория"))
@@ -145,39 +143,6 @@ class LedgerDbTest {
         assertEquals(1_500_000L,LedgerMath.cashBase(db.snapshot()))
         assertEquals(200_00L,LedgerMath.accountLocal(db.snapshot().accounts.first{it.id==id},db.snapshot().entries))
     }
-    @Test fun bankImportIsOptInAndNeverAddsAdditionalCredits() {
-        val account=db.snapshot().accounts.first().id
-        val items=BankPushParser.parse(listOf(
-            "Пятёрочка Покупка на 610,96 ₽, кешбэк 6 ₽, счёт карты *2017",
-            "Магнит Покупка на 500 ₽, кешбэк 5 ₽, счёт карты *2017"))
-        val time=System.currentTimeMillis()
-        assertEquals(0,db.importBankPurchases(BankPushParser.T_BANK_PACKAGE,items,time))
-        db.setPreference("bankImportAccountId",account.toString())
-        db.setPreference("bankImportEnabled","1")
-        assertEquals(0,db.importBankPurchases("com.other.bank",items,time))
-        assertEquals(2,db.importBankPurchases(BankPushParser.T_BANK_PACKAGE,items,time))
-        assertEquals(0,db.importBankPurchases(BankPushParser.T_BANK_PACKAGE,items,time+60_000))
-        val entries=db.snapshot().entries
-        assertEquals(2,entries.size)
-        assertEquals(-111096L,LedgerMath.cashBase(db.snapshot()))
-        assertTrue(entries.all { it.kind==Kind.EXPENSE && it.note.isEmpty() })
-        assertEquals(setOf("Магнит","Пятёрочка"),entries.map { it.category }.toSet())
-        assertTrue(db.exportJson().contains("bankImportEnabled"))
-        assertFalse(db.exportJson().contains("кешбэк"))
-    }
-    @Test fun importedExpensesCanBeCorrectedInHistory() {
-        val id=db.snapshot().accounts.first().id
-        db.setPreference("bankImportAccountId",id.toString())
-        db.setPreference("bankImportEnabled","1")
-        val now=System.currentTimeMillis()
-        val item=BankPurchase("Магнит",10000L)
-        assertEquals(1,db.importBankPurchases(BankPushParser.T_BANK_PACKAGE,listOf(item),now))
-        val entry=db.snapshot().entries.single()
-        db.editEntryDetails(entry.id,"Продукты","Магнит",LocalDate.parse(entry.day))
-        assertEquals("Продукты", db.snapshot().entries.single().category)
-        db.deleteEntry(entry.id)
-        assertTrue(db.snapshot().entries.isEmpty())
-    }
     @Test fun bankSubaccountsKeepIndependentMoneyAndBackupLinks() {
         val a=db.account("Основная", "RUB", 500_00L,"Т-Банк","2017")
         val b=db.account("Сбережения", "RUB", 2000_00L,"Тинькофф","8002")
@@ -196,22 +161,6 @@ class LedgerDbTest {
         assertThrows(IllegalArgumentException::class.java) {
             db.editAccount(b,"Копия","RUB",2000_00L,"Т-Банк","2017")
         }
-    }
-    @Test fun bankPushRoutesToCorrectSubaccountAndSkipsUnknownCard() {
-        val a=db.account("Карта", "RUB", 1000_00L,"Т-Банк","2017")
-        val b=db.account("Вторая", "RUB", 2000_00L,"Т-Банк","8002")
-        db.setPreference("bankImportAccountId",a.toString())
-        db.setPreference("bankImportEnabled","1")
-        val now=System.currentTimeMillis()
-        val items=listOf(BankPurchase("Пятёрочка",61096,"2017"),BankPurchase("Магнит",50000,"8002"),
-            BankPurchase("Фастфуд",10000,null),BankPurchase("Неизвестная карта",10000,"9999"))
-        assertEquals(2,db.importBankPurchases(BankPushParser.T_BANK_PACKAGE,items,now))
-        assertEquals(0,db.importBankPurchases(BankPushParser.T_BANK_PACKAGE,items,now+60_000))
-        val s=db.snapshot()
-        assertEquals(38904L,LedgerMath.accountLocal(s.accounts.first { it.id==a },s.entries))
-        assertEquals(150000L,LedgerMath.accountLocal(s.accounts.first { it.id==b },s.entries))
-        assertEquals(2,s.entries.size)
-        assertTrue(s.entries.all{it.kind==Kind.EXPENSE})
     }
     @Test fun resetDoesNotStopNormalOperations() {
         db.resetWallet()
