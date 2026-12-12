@@ -1,6 +1,7 @@
 package com.mamoro.karman
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -10,9 +11,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -31,20 +34,21 @@ private fun currencyToBaseMicro(price:String):Long {
 }
 @Composable
 fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
-    var dialog by remember {mutableStateOf("")}
-    var showTaxonomy by remember {mutableStateOf(false)}
-    var amount by remember {mutableStateOf("")}
-    var name by remember {mutableStateOf("")}
-    var category by remember {mutableStateOf("Продукты")}
-    var accountId by remember(s.accounts) {mutableLongStateOf(s.accounts.firstOrNull()?.id?:0)}
-    var kind by remember {mutableStateOf(Kind.EXPENSE)}
-    var rateCode by remember {mutableStateOf("USD")}
+    val writer=rememberFormSave(vm)
+    var editingTemplate by rememberSaveable {mutableStateOf<Long?>(null)}
+    var dialog by rememberSaveable {mutableStateOf("")}
+    var showTaxonomy by rememberSaveable {mutableStateOf(false)}
+    var amount by rememberSaveable {mutableStateOf("")}
+    var name by rememberSaveable {mutableStateOf("")}
+    var category by rememberSaveable {mutableStateOf("Продукты")}
+    var accountId by rememberSaveable(s.accounts) {mutableLongStateOf(s.accounts.firstOrNull()?.id?:0)}
+    var kind by rememberSaveable {mutableStateOf(Kind.EXPENSE)}
+    var rateCode by rememberSaveable {mutableStateOf("USD")}
     var error by remember {mutableStateOf<String?>(null)}
     var feedback by remember {mutableStateOf("")}
     var importCandidate by remember {mutableStateOf<String?>(null)}
     var deleteTemplateCandidate by remember {mutableStateOf<Template?>(null)}
-    var tagTemplate by remember {mutableStateOf<Template?>(null)}
-    val templateTagIds=remember {mutableStateListOf<Long>()}
+    var templateTagIds by rememberSaveable {mutableStateOf<List<Long>>(emptyList())}
     var resetStage by remember {mutableIntStateOf(0)}
     var resetPhrase by remember {mutableStateOf("")}
     val context=LocalContext.current
@@ -74,18 +78,23 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
     val importLauncher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri:Uri? ->
         if(uri!=null) scope.launch {
             try {
-                val data=withContext(Dispatchers.IO) {context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {it.readText()}
+                val data=withContext(Dispatchers.IO) {context.contentResolver.openInputStream(uri)?.use {input->
+                    val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192);var total=0
+                    while(true){val n=input.read(buffer);if(n<0)break;total+=n;require(total<=30_000_000){"Файл слишком велик"};out.write(buffer,0,n)}
+                    out.toString("UTF-8")
+                }
                     ?:error("Не удалось прочитать файл")}
                 importCandidate=data;feedback="Копия прочитана. Подтвердите замену данных."
             }catch(e:Exception){feedback=e.message?:"Ошибка импорта"}
         }
     }
-    fun start(d:String,value:String="") {dialog=d;amount=value;error=null}
+    fun start(d:String,value:String="") {writer.clearError();editingTemplate=null;dialog=d;amount=value;error=null}
+    BackHandler(enabled=showTaxonomy){if(!writer.busy)showTaxonomy=false}
     if(showTaxonomy) {
         CategoryTagManager(s,vm,onBack={showTaxonomy=false})
         return
     }
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=18.dp,end=18.dp,top=8.dp,bottom=30.dp),
+    LazyColumn(Modifier.fillMaxSize().testTag("settings-list"),contentPadding=PaddingValues(start=18.dp,end=18.dp,top=8.dp,bottom=30.dp),
         verticalArrangement=Arrangement.spacedBy(12.dp)) {
         item {TitleBar("Ещё","Настройки и данные")}
         item {
@@ -133,7 +142,6 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
                 }
             }
         }
-        item { BankImportSettingsCard(s, vm) }
         item {
             KCard {
                 Text("База расчёта — российский рубль",fontWeight=FontWeight.SemiBold)
@@ -174,7 +182,7 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
             }
         }
         item {TinySection("Быстрые шаблоны","+ Шаблон"){
-            name="";amount="";templateTagIds.clear();start("template")}}
+            name="";amount="";templateTagIds=emptyList();start("template")}}
         if(s.templates.isEmpty()) item {EmptyText("Шаблон с суммой: быстрое проведение. Без суммы: готовая форма.")}
         items(s.templates,key={it.id}) {t ->
             KCard {
@@ -186,8 +194,8 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
                     }
                     MoneyLine(t.amountMinor,s.accounts.firstOrNull{it.id==t.accountId}?.currency?:"RUB")
                     TextButton(onClick={
-                        templateTagIds.clear();templateTagIds.addAll(t.tagIds);tagTemplate=t
-                    }) {Text("Теги")}
+                        editingTemplate=t.id;name=t.title;kind=t.kind;category=t.category;accountId=t.accountId;amount=moneyValue(t.amountMinor);templateTagIds=emptyList();templateTagIds=t.tagIds;dialog="template"
+                    }) {Text("Изменить")}
                     IconButton(onClick={deleteTemplateCandidate=t}) {
                         Icon(Icons.Default.DeleteOutline,contentDescription="Удалить шаблон",tint=MaterialTheme.colorScheme.error)
                     }
@@ -222,7 +230,7 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
                 Text("Сброс кошелька",fontWeight=FontWeight.SemiBold,
                     color=MaterialTheme.colorScheme.error)
                 Text("Безвозвратно удалить все счета, операции, категории, теги, планы и настройки. " +
-                    "Импорт уведомлений отключится. Останется только пустой счёт «Наличные».",
+                    "Останется только пустой счёт «Наличные».",
                     color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick={resetStage=1;resetPhrase=""}) {Text("Сбросить все данные")}
                 Text("Перед сбросом сохраните резервную копию JSON. CSV — только для просмотра, а не восстановления.",
@@ -232,7 +240,7 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
         }
         item {
             KCard {
-                Text("Карман · версия 1.1.0 · Premium Glass",fontWeight=FontWeight.SemiBold)
+                Text("Карман · версия ${BuildConfig.VERSION_NAME} · Premium Glass",fontWeight=FontWeight.SemiBold)
                 Text("Android 8.0+ · данные хранятся на устройстве · без рекламы и аналитических SDK",
                     color=MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Тёмная и светлая темы. Три режима графики.",
@@ -250,49 +258,34 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
         }},
         dismissButton={TextButton(onClick={resetStage=0}) {Text("Отмена")}}
     )
-    if(resetStage==2) AlertDialog(
-        onDismissRequest={resetStage=0;resetPhrase=""},
-        title={Text("Подтверждение сброса")},
-        text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            Text("Введите СБРОС, чтобы окончательно удалить все данные кошелька.")
-            OutlinedTextField(value=resetPhrase,onValueChange={resetPhrase=it.take(20)},
-                label={Text("Введите СБРОС")},singleLine=true)
-        }},
-        confirmButton={TextButton(enabled=resetPhrase.trim()=="СБРОС",onClick={
-            vm.resetWallet()
-            resetStage=0
-            resetPhrase=""
-        }) {Text("Удалить всё",color=MaterialTheme.colorScheme.error)}},
-        dismissButton={TextButton(onClick={resetStage=0;resetPhrase=""}) {Text("Отмена")}}
-    )
+    if(resetStage==2) ActionDialog("Подтверждение сброса",onClose={resetStage=0;resetPhrase=""},
+        submitLabel="Удалить всё",saving=writer.busy,error=writer.error,submitEnabled=resetPhrase.trim()=="СБРОС",
+        submit={writer.submit(onSuccess={resetStage=0;resetPhrase=""}){vm.resetWallet()}}) {
+        Text("Введите СБРОС, чтобы окончательно удалить все данные кошелька.")
+        SimpleText("Введите СБРОС",resetPhrase,{resetPhrase=it.take(20)})
+    }
     if(deleteTemplateCandidate!=null) AlertDialog(
-        onDismissRequest={deleteTemplateCandidate=null},
+        onDismissRequest={if(!writer.busy)deleteTemplateCandidate=null},
         title={Text("Удалить шаблон?")},
-        text={Text("Шаблон «${deleteTemplateCandidate?.title.orEmpty()}» будет удалён. История операций останется без изменений.")},
-        confirmButton={TextButton(onClick={
-            deleteTemplateCandidate?.let{vm.deleteTemplate(it.id)}
-            deleteTemplateCandidate=null
+        text={Column{Text("Шаблон «${deleteTemplateCandidate?.title.orEmpty()}» будет удалён. История операций останется без изменений.");writer.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}}},
+        confirmButton={TextButton(enabled=!writer.busy,onClick={
+            writer.submit(onSuccess={deleteTemplateCandidate=null}){vm.deleteTemplate(requireNotNull(deleteTemplateCandidate).id)}
         }) {Text("Удалить",color=MaterialTheme.colorScheme.error)}},
-        dismissButton={TextButton(onClick={deleteTemplateCandidate=null}) {Text("Отмена")}})
-    if(importCandidate!=null) AlertDialog(onDismissRequest={importCandidate=null},
+        dismissButton={TextButton(enabled=!writer.busy,onClick={deleteTemplateCandidate=null}) {Text("Отмена")}})
+    if(importCandidate!=null) AlertDialog(onDismissRequest={if(!writer.busy)importCandidate=null},
         title={Text("Восстановить резервную копию?")},
-        text={Text("Текущие счета, операции, категории, теги и планы будут заменены. Перед продолжением рекомендуется экспортировать копию текущих данных.")},
-        confirmButton={TextButton(onClick={vm.import(importCandidate.orEmpty());importCandidate=null}) {Text("Заменить данные")}},
-        dismissButton={TextButton(onClick={importCandidate=null}){Text("Отмена")}})
-    if(dialog.isNotBlank()) ActionDialog(title=when(dialog) {
-        "fx"->"Курс $rateCode";"template"->"Новый шаблон";else->"Настройка резерва"
-    },onClose={dialog=""},submit={
-        try {
-            when(dialog) {
-                "fx"->vm.pref(when(rateCode){"USD"->"usdPerBaseMicros";"EUR"->"eurPerBaseMicros";else->"bynPerBaseMicros"},
-                    currencyToBaseMicro(amount).toString())
-                "template"->{vm.addTemplate(name,kind,category,accountId,
-                    if(amount.isBlank())0 else Money.parse(amount),templateTagIds.toList())}
-                else ->{val value=Money.parse(amount);require(value>=0);vm.pref(dialog,value.toString())}
+        text={Column{Text("Текущие счета, операции, категории, теги и планы будут заменены. Перед продолжением рекомендуется экспортировать копию текущих данных.");writer.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}}},
+        confirmButton={TextButton(enabled=!writer.busy,onClick={writer.submit(onSuccess={importCandidate=null;feedback="Данные восстановлены"}){vm.import(importCandidate.orEmpty())}}) {Text("Заменить данные")}},
+        dismissButton={TextButton(enabled=!writer.busy,onClick={importCandidate=null}){Text("Отмена")}})
+    if(dialog.isNotBlank()) ActionDialog(title=when(dialog){"fx"->"Курс $rateCode";"template"->if(editingTemplate==null)"Новый шаблон" else "Изменить шаблон";else->"Настройка резерва"},
+        onClose={dialog=""},saving=writer.busy,error=writer.error,submit={writer.submit(onSuccess={dialog=""}){
+            when(dialog){
+                "fx"->vm.pref(when(rateCode){"USD"->"usdPerBaseMicros";"EUR"->"eurPerBaseMicros";else->"bynPerBaseMicros"},currencyToBaseMicro(amount).toString())
+                "template"->if(editingTemplate==null)vm.addTemplate(name,kind,category,accountId,if(amount.isBlank())0 else Money.parse(amount),templateTagIds.toList())
+                    else vm.editTemplate(editingTemplate!!,name,kind,category,accountId,if(amount.isBlank())0 else Money.parse(amount),templateTagIds.toList())
+                else->{val value=Money.parse(amount);require(value>=0);vm.pref(dialog,value.toString())}
             }
-            dialog=""
-        } catch(e:Exception){error=e.message?:"Проверьте значения"}
-    }) {
+        }}) {
         if(dialog=="template") {
             SimpleText("Название",name,{name=it})
             Row(horizontalArrangement=Arrangement.spacedBy(7.dp)) {
@@ -307,23 +300,13 @@ fun SettingsTab(s:Snapshot,vm:KarmanViewModel) {
             AmountInput("Сумма (необязательно)",amount,{amount=it})
             Text("Теги")
             TagChipSelector(s.tags,templateTagIds) {id->
-                if(id in templateTagIds) templateTagIds.remove(id)
-                else if(templateTagIds.size<12) templateTagIds.add(id)
+                if(id in templateTagIds) templateTagIds=templateTagIds-id
+                else if(templateTagIds.size<12) templateTagIds=templateTagIds+id
             }
         } else {
             if(dialog=="fx") SimpleText("Рублей за 1 $rateCode",amount,{amount=it})
             else AmountInput("Сумма в ₽",amount,{amount=it})
         }
         if(error!=null)Text(error.orEmpty(),color=MaterialTheme.colorScheme.error)
-    }
-    tagTemplate?.let {template->
-        ActionDialog(title="Теги шаблона «${template.title}»",onClose={tagTemplate=null},submit={
-            vm.setTemplateTags(template.id,templateTagIds.toList());tagTemplate=null
-        }) {
-            TagChipSelector(s.tags,templateTagIds) {id->
-                if(id in templateTagIds) templateTagIds.remove(id)
-                else if(templateTagIds.size<12) templateTagIds.add(id)
-            }
-        }
     }
 }

@@ -36,16 +36,4 @@ object BankSubaccounts {
         }) { "Эти четыре цифры уже указаны для другого счёта этого банка" }
     }
 
-    /** Never guess which account spent money when two or more accounts share a bank. */
-    fun routeTBankPurchase(accounts: List<Account>, purchase: BankPurchase, fallbackId: Long): Account? {
-        val bankAccounts = accounts.filter { isTBank(it.bankGroup) && it.currency == "RUB" }
-        if (bankAccounts.isNotEmpty()) {
-            if (purchase.cardLast4 != null) {
-                return bankAccounts.singleOrNull { it.cardLast4 == purchase.cardLast4 }
-            }
-            return bankAccounts.singleOrNull() // No four digits -> only safe for one matching bank account.
-        }
-        // Backward compatibility for users who have not configured grouped bank accounts.
-        return accounts.singleOrNull { it.id == fallbackId && it.currency == "RUB" }
-    }
 }

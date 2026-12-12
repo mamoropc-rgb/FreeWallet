@@ -52,7 +52,7 @@ object LedgerMath {
         var sum = account.openingMinor
         rows.forEach { e ->
             if(e.fromAccount == account.id) sum = Math.addExact(sum, when(e.kind) {
-                Kind.INCOME, Kind.COUPON, Kind.SELL -> e.amountMinor
+                Kind.INCOME, Kind.COUPON, Kind.SELL, Kind.ADJUSTMENT -> e.amountMinor
                 else -> -e.amountMinor
             })
             if(e.kind == Kind.TRANSFER && e.toAccount == account.id)
@@ -65,7 +65,7 @@ object LedgerMath {
         var sum = account.openingBaseMinor
         rows.forEach { e ->
             if(e.fromAccount == account.id) sum = Math.addExact(sum, when(e.kind) {
-                Kind.INCOME, Kind.COUPON, Kind.SELL -> e.baseMinor
+                Kind.INCOME, Kind.COUPON, Kind.SELL, Kind.ADJUSTMENT -> e.baseMinor
                 else -> -e.baseMinor
             })
             if(e.kind == Kind.TRANSFER && e.toAccount == account.id) sum = Math.addExact(sum, e.baseMinor)
@@ -73,7 +73,7 @@ object LedgerMath {
         return sum
     }
     fun cashBase(s: Snapshot): Long = s.accounts.filter { it.included }
-        .sumOf { accountBase(it, s.entries) }
+        .fold(0L) {sum,account -> Math.addExact(sum,accountBase(account,s.entries))}
     /** This wallet now tracks cash only. Archived investments never increase total balance. */
     fun totalBase(s:Snapshot):Long = cashBase(s)
     fun monthSpent(s: Snapshot, month: YearMonth): Long = s.entries.asSequence()
@@ -91,19 +91,9 @@ object LedgerMath {
     fun bondInvested(s: Snapshot, bondId: Long): Long = s.lots.filter { it.bondId == bondId }.sumOf { it.costMinor }
     fun bondMarketValue(s: Snapshot, bond: Bond): Long = Math.multiplyExact(bondQuantity(s,bond.id), bond.quoteMinor)
     fun availableBase(s: Snapshot, today: LocalDate = LocalDate.now()): Long {
-        val goalReserve = s.goals.filter { it.reserve }.sumOf { it.savedMinor }
-        val baseReserve = Math.addExact(goalReserve, s.settings.extraReserveMinor)
-        val overlap = s.settings.sharedReserveMinor.coerceIn(0, baseReserve)
-        val distinctReserve = baseReserve - overlap
-        val includedIds=s.accounts.filter{it.included}.map{it.id}.toSet()
-        val due = s.plans.filter { it.reserve && it.accountId in includedIds && !LocalDate.parse(it.due).isAfter(today.plusMonths(1)) }
-            .sumOf { plan ->
-                s.accounts.firstOrNull { it.id == plan.accountId }
-                    ?.let { FxRates.toBase(s.settings,it.currency,plan.amountMinor) } ?: 0L
-            }
-        val alreadyCovered = s.settings.coveredPlansMinor.coerceIn(0, minOf(due, distinctReserve))
-        return cashBase(s) - distinctReserve - (due - alreadyCovered)
+        return UntilIncomeMath.calculate(s, today.plusMonths(1).plusDays(1), today).spendableMinor
     }
+
     fun rateForDisplay(s: Settings, currency: String): Long = when(currency) {
         s.baseCurrency -> 1_000_000L
         "USD" -> s.usdPerBaseMicros

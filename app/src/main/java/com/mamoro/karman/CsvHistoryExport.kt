@@ -24,6 +24,7 @@ object CsvHistoryExport {
                 val source=accounts[e.fromAccount]
                 val destination=e.toAccount?.let(accounts::get)
                 val type=when(e.kind) {
+                    Kind.ADJUSTMENT -> "Корректировка баланса"
                     Kind.EXPENSE -> "Расход"
                     Kind.INCOME -> "Доход"
                     Kind.TRANSFER -> "Перевод"

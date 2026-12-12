@@ -53,7 +53,7 @@ object UntilIncomeMath {
         for (entry in s.entries) {
             if (entry.fromAccount in activeAccounts) {
                 val change = when (entry.kind) {
-                    Kind.INCOME, Kind.COUPON, Kind.SELL -> entry.baseMinor
+                    Kind.INCOME, Kind.COUPON, Kind.SELL, Kind.ADJUSTMENT -> entry.baseMinor
                     else -> -entry.baseMinor
                 }
                 cash = Math.addExact(cash, change)

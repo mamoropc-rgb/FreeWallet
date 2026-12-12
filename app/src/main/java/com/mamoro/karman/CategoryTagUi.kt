@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,6 +41,7 @@ fun walletCategoryIcon(key:String):ImageVector = WalletIconCatalog.vector(key)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryTagManager(s:Snapshot,vm:KarmanViewModel,onBack:()->Unit) {
+    val writer=rememberFormSave(vm)
     var section by remember { mutableStateOf("categories") }
     var kind by remember { mutableStateOf(Kind.EXPENSE) }
     var editingCategory by remember { mutableStateOf<WalletCategory?>(null) }
@@ -93,24 +95,23 @@ fun CategoryTagManager(s:Snapshot,vm:KarmanViewModel,onBack:()->Unit) {
         }
     }
     if(newCategory || editingCategory!=null) CategoryEditorDialog(
-        original=editingCategory,kind=editingCategory?.kind?:kind,
+        original=editingCategory,kind=editingCategory?.kind?:kind,saving=writer.busy,saveError=writer.error,
         onDismiss={newCategory=false;editingCategory=null},
         onSave={name,color,icon->
-            vm.saveCategory(editingCategory?.id,name,editingCategory?.kind?:kind,color,icon)
-            newCategory=false;editingCategory=null
+            writer.submit(onSuccess={newCategory=false;editingCategory=null}){vm.saveCategory(editingCategory?.id,name,editingCategory?.kind?:kind,color,icon)}
         })
     if(newTag || editingTag!=null) TagEditorDialog(
-        original=editingTag,onDismiss={newTag=false;editingTag=null},
-        onSave={name,color->vm.saveTag(editingTag?.id,name,color);newTag=false;editingTag=null})
+        original=editingTag,saving=writer.busy,saveError=writer.error,onDismiss={newTag=false;editingTag=null},
+        onSave={name,color->writer.submit(onSuccess={newTag=false;editingTag=null}){vm.saveTag(editingTag?.id,name,color)}})
     deletingCategory?.let{c->AlertDialog(onDismissRequest={deletingCategory=null},
         title={Text("Удалить категорию?")},
         text={Text("«${c.name}» исчезнет из списка выбора. Операции, шаблоны и история останутся без изменений.")},
-        confirmButton={TextButton(onClick={vm.deleteCategory(c.id);deletingCategory=null}) {Text("Удалить")}},
+        confirmButton={TextButton(onClick={writer.submit(onSuccess={deletingCategory=null}){vm.deleteCategory(c.id)}}) {Text("Удалить")}},
         dismissButton={TextButton(onClick={deletingCategory=null}) {Text("Отмена")}})}
     deletingTag?.let{tag->AlertDialog(onDismissRequest={deletingTag=null},
         title={Text("Удалить тег?")},
         text={Text("«#${tag.name}» исчезнет из всех операций, но сами операции сохранятся.")},
-        confirmButton={TextButton(onClick={vm.deleteTag(tag.id);deletingTag=null}) {Text("Удалить")}},
+        confirmButton={TextButton(onClick={writer.submit(onSuccess={deletingTag=null}){vm.deleteTag(tag.id)}}) {Text("Удалить")}},
         dismissButton={TextButton(onClick={deletingTag=null}) {Text("Отмена")}})}
 }
 
@@ -231,13 +232,13 @@ private fun CategoryIconPicker(selected:String,onSelect:(String)->Unit) {
 /** A spacious dialog prevents hundreds of icons from expanding the entire operation form. */
 @Composable
 fun CategoryEditorDialog(original:WalletCategory?,kind:String,onDismiss:()->Unit,
-    onSave:(String,String,String)->Unit) {
-    var name by remember(original?.id) {mutableStateOf(original?.name?:"")}
-    var color by remember(original?.id) {mutableStateOf(original?.colorHex?:"#A773FF")}
-    var icon by remember(original?.id) {mutableStateOf(original?.iconKey?:"ShoppingCart")}
-    var page by remember(original?.id) {mutableIntStateOf(0)}
-    var error by remember(original?.id) {mutableStateOf<String?>(null)}
-    Dialog(onDismissRequest=onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false)) {
+    onSave:(String,String,String)->Unit,saving:Boolean=false,saveError:String?=null) {
+    var name by rememberSaveable(original?.id) {mutableStateOf(original?.name?:"")}
+    var color by rememberSaveable(original?.id) {mutableStateOf(original?.colorHex?:"#A773FF")}
+    var icon by rememberSaveable(original?.id) {mutableStateOf(original?.iconKey?:"ShoppingCart")}
+    var page by rememberSaveable(original?.id) {mutableIntStateOf(0)}
+    var error by rememberSaveable(original?.id) {mutableStateOf<String?>(null)}
+    Dialog(onDismissRequest={if(!saving)onDismiss()},properties=DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(modifier=Modifier.fillMaxWidth().fillMaxHeight(.86f).padding(horizontal=16.dp),
             shape=RoundedCornerShape(26.dp),color=MaterialTheme.colorScheme.surface,
             tonalElevation=8.dp) {
@@ -267,11 +268,11 @@ fun CategoryEditorDialog(original:WalletCategory?,kind:String,onDismiss:()->Unit
                         CategoryIconPicker(icon,{icon=it;error=null})
                     }
                 }
-                if(error!=null) Text(error.orEmpty(),color=MaterialTheme.colorScheme.error,
+                if(error!=null || saveError!=null) Text(saveError?:error.orEmpty(),color=MaterialTheme.colorScheme.error,
                     style=MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-                    TextButton(onClick=onDismiss) {Text("Отмена")}
-                    Button(onClick={
+                    TextButton(enabled=!saving,onClick=onDismiss) {Text("Отмена")}
+                    Button(enabled=!saving,onClick={
                         try { onSave(CategoryTagRules.name(name),CategoryTagRules.color(color),
                             CategoryTagRules.icon(icon)) }
                         catch(ex:Exception) { error=ex.message }
@@ -283,22 +284,18 @@ fun CategoryEditorDialog(original:WalletCategory?,kind:String,onDismiss:()->Unit
 }
 
 @Composable
-fun TagEditorDialog(original:WalletTag?,onDismiss:()->Unit,onSave:(String,String)->Unit) {
-    var name by remember(original?.id) {mutableStateOf(original?.name?:"")}
-    var color by remember(original?.id) {mutableStateOf(original?.colorHex?:"#A773FF")}
-    var error by remember(original?.id) {mutableStateOf<String?>(null)}
-    AlertDialog(onDismissRequest=onDismiss,
-        title={Text(if(original==null)"Новый тег" else "Изменить тег")},
-        text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(value=name,onValueChange={name=it},singleLine=true,
-                label={Text("Название тега")},modifier=Modifier.fillMaxWidth())
-            ColorPicker(color,{color=it})
-            if(error!=null) Text(error.orEmpty(),color=MaterialTheme.colorScheme.error)
-        }},confirmButton={TextButton(onClick={
-            try { onSave(CategoryTagRules.name(name),CategoryTagRules.color(color)) }
+fun TagEditorDialog(original:WalletTag?,onDismiss:()->Unit,onSave:(String,String)->Unit,saving:Boolean=false,saveError:String?=null) {
+    var name by rememberSaveable(original?.id) {mutableStateOf(original?.name?:"")}
+    var color by rememberSaveable(original?.id) {mutableStateOf(original?.colorHex?:"#A773FF")}
+    var error by rememberSaveable(original?.id) {mutableStateOf<String?>(null)}
+    ActionDialog(if(original==null)"Новый тег" else "Изменить тег",onClose=onDismiss,
+        saving=saving,error=saveError?:error,submit={
+            try {onSave(CategoryTagRules.name(name),CategoryTagRules.color(color))}
             catch(ex:Exception){error=ex.message}
-        }) {Text("Сохранить")}},dismissButton={TextButton(onClick=onDismiss){Text("Отмена")}})
+        }) {
+        SimpleText("Название тега",name,{name=it})
+        ColorPicker(color,{color=it})
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

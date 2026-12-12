@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,16 +28,19 @@ private data class AccountSection(
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AccountsTab(s:Snapshot,vm:KarmanViewModel) {
-    var dialog by remember {mutableStateOf("")}
-    var name by remember {mutableStateOf("")}
-    var currency by remember {mutableStateOf("RUB")}
-    var initial by remember {mutableStateOf("")}
-    var bankGroup by remember { mutableStateOf("") }
-    var cardLast4 by remember { mutableStateOf("") }
-    var chosenAccount by remember {mutableStateOf<Account?>(null)}
+    val writer=rememberFormSave(vm)
+    var correctingId by rememberSaveable {mutableStateOf<Long?>(null)}
+    var dialog by rememberSaveable {mutableStateOf("")}
+    var name by rememberSaveable {mutableStateOf("")}
+    var currency by rememberSaveable {mutableStateOf("RUB")}
+    var initial by rememberSaveable {mutableStateOf("")}
+    var bankGroup by rememberSaveable { mutableStateOf("") }
+    var cardLast4 by rememberSaveable { mutableStateOf("") }
+    var chosenAccountId by rememberSaveable {mutableStateOf<Long?>(null)}
+    val chosenAccount=s.accounts.firstOrNull{it.id==chosenAccountId}
     var pendingDelete by remember {mutableStateOf<Account?>(null)}
     var error by remember {mutableStateOf<String?>(null)}
-    fun start(d:String) {dialog=d;name="";initial="";bankGroup="";cardLast4="";error=null}
+    fun start(d:String) {writer.clearError();dialog=d;name="";initial="";bankGroup="";cardLast4="";error=null}
     val sections = remember(s.accounts) {
         buildList {
             s.accounts.filter { it.bankGroup.isNotBlank() }
@@ -54,7 +58,7 @@ fun AccountsTab(s:Snapshot,vm:KarmanViewModel) {
             .thenBy { it.currency }.thenBy { it.accounts.first().id })
     }
     fun editAccount(a: Account) {
-        chosenAccount=a
+        chosenAccountId=a.id
         name=a.name
         currency=a.currency
         initial=moneyValue(a.openingMinor)
@@ -135,6 +139,7 @@ fun AccountsTab(s:Snapshot,vm:KarmanViewModel) {
                                     Icon(Icons.Default.MoreVert,contentDescription="Действия со счётом ${a.name}")
                                 }
                                 DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
+                                    DropdownMenuItem(text={Text("Скорректировать баланс")},onClick={expanded=false;correctingId=a.id})
                                     DropdownMenuItem(text={Text("Изменить")},onClick={
                                         expanded=false;editAccount(a)
                                     })
@@ -177,6 +182,7 @@ fun AccountsTab(s:Snapshot,vm:KarmanViewModel) {
                             style=MaterialTheme.typography.labelSmall,
                             color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    OutlinedButton(onClick={correctingId=a.id}){Text("Скорректировать баланс")}
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Checkbox(checked=a.included,onCheckedChange={vm.toggleAccount(a.id,it)})
                         Text("В общем балансе",style=MaterialTheme.typography.bodySmall)
@@ -199,23 +205,17 @@ fun AccountsTab(s:Snapshot,vm:KarmanViewModel) {
             text={Text(if(deletable)
                 "Удалить «${account.name}»? Начальный остаток этого счёта исчезнет из общего баланса. Действие нельзя отменить."
                 else "Счёт нельзя удалить, пока он связан с операциями, планами или шаблонами, либо это последний счёт. Его можно исключить из общего баланса.")},
-            confirmButton={TextButton(enabled=deletable,onClick={vm.deleteAccount(account.id);pendingDelete=null}) {
+            confirmButton={TextButton(enabled=deletable,onClick={writer.submit(onSuccess={pendingDelete=null}){vm.deleteAccount(account.id)}}) {
                 Text("Удалить",color=MaterialTheme.colorScheme.error)
             }},
             dismissButton={TextButton(onClick={pendingDelete=null}) {Text("Отмена")}})
     }
-    if(dialog.isNotBlank()) ActionDialog(title=when(dialog){
-        "account"->"Новый счёт";else->"Изменить счёт"
-    },onClose={dialog=""},submit={
-        try {
-            when(dialog) {
-                "account" -> vm.createAccount(name,currency,initial.takeIf{it.isNotBlank()}?.let(Money::parse)?:0,bankGroup,cardLast4)
-                "edit" -> vm.editAccount(requireNotNull(chosenAccount).id,name,currency,Money.parse(initial),bankGroup,cardLast4)
-
-            }
-            dialog=""
-        } catch(ex:Exception) {error=ex.message?:"Проверьте данные"}
-    }) {
+    correctingId?.let {key->s.accounts.firstOrNull{it.id==key}?.let {a->BalanceCorrectionDialog(a,s,vm){correctingId=null}}}
+    if(dialog.isNotBlank()) ActionDialog(if(dialog=="account")"Новый счёт" else "Изменить счёт",
+        onClose={dialog=""},saving=writer.busy,error=writer.error,submit={writer.submit(onSuccess={dialog=""}){
+            if(dialog=="account")vm.createAccount(name,currency,initial.takeIf{it.isNotBlank()}?.let(Money::parse)?:0,bankGroup,cardLast4)
+            else vm.editAccount(requireNotNull(chosenAccount).id,name,currency,Money.parse(initial),bankGroup,cardLast4)
+        }}) {
         when(dialog) {
             "account","edit"->{
                 val isEdit=dialog=="edit"
@@ -225,7 +225,7 @@ fun AccountsTab(s:Snapshot,vm:KarmanViewModel) {
                 SimpleText("Последние 4 цифры карты (необязательно)",cardLast4,
                     {cardLast4=it.filter(Char::isDigit).take(4)})
                 Text("Разные счета одного банка учитываются отдельно. " +
-                    "По последним 4 цифрам покупки будут списываться с нужного счёта.",
+                    "Последние цифры помогают различать карты.",
                     color=MaterialTheme.colorScheme.onSurfaceVariant,
                     style=MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
